@@ -1,0 +1,119 @@
+"""Search schemas."""
+
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import Field
+
+from app.models.logs import SearchMode
+from app.schemas.common import BaseSchema
+
+
+class DateRange(BaseSchema):
+    """Date range filter."""
+
+    start: datetime | None = None
+    end: datetime | None = None
+
+
+class SearchFilters(BaseSchema):
+    """Search filter options."""
+
+    doc_ids: list[UUID] | None = None
+    categories: list[str] | None = None
+    date_range: DateRange | None = None
+
+
+class SearchRequest(BaseSchema):
+    """Search request schema."""
+
+    query: str = Field(..., min_length=3, max_length=500)
+    mode: SearchMode = Field(default=SearchMode.HYBRID)
+    filters: SearchFilters = Field(default_factory=SearchFilters)
+    limit: int = Field(default=10, ge=1, le=50)
+    include_chunk_text: bool = True
+
+
+class DocumentInfo(BaseSchema):
+    """Document info in search result."""
+
+    id: UUID
+    filename: str
+    category: str | None
+
+
+class SearchResult(BaseSchema):
+    """Individual search result."""
+
+    chunk_id: UUID
+    score: float
+    document: DocumentInfo
+    page_number: int | None
+    section_heading: str | None
+    text: str | None
+    is_table: bool = False
+    highlighted_text: str | None = None
+
+
+class SearchResponse(BaseSchema):
+    """Search response schema."""
+
+    results: list[SearchResult]
+    total_results: int
+    search_mode: SearchMode
+    latency_ms: int
+
+
+class RAGConfig(BaseSchema):
+    """RAG configuration options."""
+
+    max_context_chunks: int = Field(default=5, ge=1, le=20)
+    max_tokens: int = Field(default=500, ge=100, le=2000)
+    temperature: float = Field(default=0.2, ge=0, le=1)
+    model: str = "gpt-4-turbo"
+
+
+class RAGRequest(BaseSchema):
+    """RAG Q&A request schema."""
+
+    question: str = Field(..., min_length=3, max_length=500)
+    filters: SearchFilters = Field(default_factory=SearchFilters)
+    config: RAGConfig = Field(default_factory=RAGConfig)
+
+
+class CitationDocument(BaseSchema):
+    """Document info in citation."""
+
+    id: UUID
+    filename: str
+
+
+class Citation(BaseSchema):
+    """Source citation for RAG answer."""
+
+    chunk_id: UUID
+    document: CitationDocument
+    page_number: int | None
+    section_heading: str | None
+    snippet: str
+    relevance_score: float
+
+
+class RAGMetadata(BaseSchema):
+    """RAG response metadata."""
+
+    chunks_retrieved: int
+    chunks_used: int
+    model: str
+    tokens_in: int | None
+    tokens_out: int | None
+    latency_ms: int
+    cost_usd: float | None
+
+
+class RAGResponse(BaseSchema):
+    """RAG Q&A response schema."""
+
+    answer: str
+    citations: list[Citation]
+    metadata: RAGMetadata
