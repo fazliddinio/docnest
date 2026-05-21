@@ -89,13 +89,48 @@ jobs:
           JWT_SECRET_KEY: test_secret_key
         run: |
           poetry run pytest --cov=app --cov-report=xml --cov-report=html -v
-      
+
       - name: Upload coverage
         uses: codecov/codecov-action@v3
         with:
           file: ./backend/coverage.xml
           flags: backend
           name: backend-coverage
+
+  migration-test:
+    name: Alembic Migration Round-Trip
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_DB: docnest_migrate
+          POSTGRES_USER: docnest
+          POSTGRES_PASSWORD: test_password
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: snok/install-poetry@v1
+      - name: Install dependencies
+        working-directory: ./backend
+        run: poetry install --no-interaction --no-root
+      - name: Alembic upgrade, downgrade, upgrade
+        working-directory: ./backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://docnest:test_password@localhost:5432/docnest_migrate
+        run: |
+          poetry run alembic upgrade head
+          poetry run alembic downgrade -1
+          poetry run alembic upgrade head
 
   frontend-tests:
     name: Frontend Tests

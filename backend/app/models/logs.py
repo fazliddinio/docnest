@@ -122,6 +122,19 @@ class RAGLog(Base, UUIDPrimaryKeyMixin):
         Integer,
         nullable=True,
     )
+    trace_id: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+        index=True,
+    )
+    feedback_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    feedback_comment: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -148,6 +161,9 @@ class AuditAction(str, enum.Enum):
     INTEGRATION_CONNECTED = "integration.connected"
     INTEGRATION_DISCONNECTED = "integration.disconnected"
     SETTINGS_CHANGED = "settings.changed"
+    SECURITY_OUTPUT_BLOCKED = "security.output_blocked"
+    SECURITY_INJECTION_DETECTED = "security.injection_detected"
+    SECURITY_TOOL_CALL_BLOCKED = "security.tool_call_blocked"
 
 
 class AuditLog(Base, UUIDPrimaryKeyMixin):
