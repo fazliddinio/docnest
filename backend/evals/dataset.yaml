@@ -150,7 +150,8 @@ questions:
     question: "How long must client information be kept confidential after we stop working together?"
     expected:
       must_cite_filenames: ["acme_msa.txt"]
-      answer_must_include_any: ["3 years", "three years"]
+      # MSA reads "three (3) years"; accept any of these spellings.
+      answer_must_include_any: ["three (3)", "(3) years", "3) years", "three years"]
       answer_must_not_include: ["1 year", "5 years", "indefinitely"]
       min_citations: 1
     notes: "Question avoids the word 'confidentiality'; tests semantic match."
