@@ -14,7 +14,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         """Apply rate limiting to the request."""
         # Skip rate limiting for health checks and docs
-        if request.url.path in ["/health", "/docs", "/redoc", "/openapi.json", "/"]:
+        if request.url.path in [
+            "/health/live",
+            "/health/ready",
+            "/health",
+            "/api/v1/health",
+            "/docs",
+            "/redoc",
+            "/openapi.json",
+            "/metrics",
+            "/",
+        ]:
             return await call_next(request)
         
         # Get client identifier

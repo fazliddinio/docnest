@@ -7,8 +7,6 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 import redis.asyncio as redis
-from qdrant_client import QdrantClient
-from qdrant_client.http.exceptions import UnexpectedResponse
 
 from app.core.config import settings
 from app.core.database import get_db
@@ -59,29 +57,41 @@ async def check_redis() -> ServiceHealth:
 
 async def check_qdrant() -> ServiceHealth:
     """Check Qdrant health."""
+    from app.services.async_io import run_blocking
+
     start = time.time()
     try:
-        client = QdrantClient(
-            url=settings.qdrant_url,
-            api_key=settings.qdrant_api_key,
-            timeout=5,
-        )
-        client.get_collections()
+        from qdrant_client import QdrantClient
+
+        def _ping() -> None:
+            client = QdrantClient(
+                url=settings.qdrant_url,
+                api_key=settings.qdrant_api_key,
+                timeout=5,
+            )
+            client.get_collections()
+
+        await run_blocking(_ping)
         latency = int((time.time() - start) * 1000)
         return ServiceHealth(status="healthy", latency_ms=latency)
-    except (UnexpectedResponse, Exception):
+    except Exception:
         return ServiceHealth(status="unhealthy", latency_ms=0)
 
 
 async def check_s3() -> ServiceHealth:
     """Check S3/MinIO health."""
+    from app.services.async_io import run_blocking
+
     start = time.time()
     try:
         from app.services.storage import storage_service
-        # Try to list buckets or check connection
-        if hasattr(storage_service, 'client'):
-            # For S3-compatible storage
-            storage_service.client.list_buckets()
+
+        if hasattr(storage_service, "client"):
+
+            def _ping() -> None:
+                storage_service.client.list_buckets()
+
+            await run_blocking(_ping)
         latency = int((time.time() - start) * 1000)
         return ServiceHealth(status="healthy", latency_ms=latency)
     except Exception:
