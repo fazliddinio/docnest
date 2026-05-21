@@ -71,6 +71,8 @@ class SearchService:
             select(DocumentChunk, Document)
             .join(Document, DocumentChunk.doc_id == Document.id)
             .where(DocumentChunk.id.in_(chunk_ids))
+            .where(DocumentChunk.org_id == org_id)
+            .where(Document.deleted_at.is_(None))
         )
         chunk_map = {
             row[0].id: (row[0], row[1])
