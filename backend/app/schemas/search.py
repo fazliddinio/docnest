@@ -129,3 +129,21 @@ class RAGResponse(BaseSchema):
     answer: str
     citations: list[Citation]
     metadata: RAGMetadata
+    trace_id: str | None = None
+    rag_log_id: UUID | None = None
+
+
+class RAGFeedbackRequest(BaseSchema):
+    """Thumbs up/down feedback for a RAG answer."""
+
+    trace_id: str | None = Field(default=None, max_length=32)
+    rag_log_id: UUID | None = None
+    score: int = Field(..., ge=-1, le=1, description="1=up, -1=down, 0=neutral")
+    comment: str | None = Field(default=None, max_length=2000)
+
+
+class RAGFeedbackResponse(BaseSchema):
+    rag_log_id: UUID
+    trace_id: str | None
+    feedback_score: int
+    recorded_at: datetime
