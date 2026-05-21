@@ -206,10 +206,10 @@ async def get_organization_stats(
     member_count = member_count_result.scalar() or 0
     
     # Recent documents (last 30 days)
+    from datetime import timedelta
     thirty_days_ago = datetime.now(timezone.utc).replace(
         hour=0, minute=0, second=0, microsecond=0
-    )
-    # Simple approx for now
+    ) - timedelta(days=30)
     recent_result = await db.execute(
         select(func.count(Document.id))
         .where(Document.org_id == org_id)
