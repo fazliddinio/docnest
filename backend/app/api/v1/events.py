@@ -24,48 +24,50 @@ async def document_status_stream(
     db: AsyncSession,
 ) -> AsyncGenerator[str, None]:
     """Stream document status updates via SSE.
-    
+
     Args:
         org_id: Organization ID.
         doc_id: Optional document ID to filter.
         user: Current user.
         db: Database session.
-        
+
     Yields:
         SSE formatted messages.
     """
-    last_status = None
-    
+    # Track last-seen status *per document*. Previously a single
+    # `last_status` was overwritten in the inner loop, so on every
+    # tick only the first document whose status had changed since
+    # the previous tick's *final* doc was emitted; updates for
+    # other docs were silently dropped.
+    last_status_by_doc: dict[str, dict] = {}
+
     while True:
         try:
-            # Build query
             query = select(Document).where(Document.org_id == org_id)
             if doc_id:
                 query = query.where(Document.id == doc_id)
-            
+
             result = await db.execute(query)
             documents = result.scalars().all()
-            
-            # Check for status changes
+
             for doc in documents:
+                doc_key = str(doc.id)
                 current_status = {
-                    "id": str(doc.id),
+                    "id": doc_key,
                     "status": doc.status.value,
                     "updated_at": doc.updated_at.isoformat() if doc.updated_at else None,
                 }
-                
-                # Only send if status changed
-                if current_status != last_status:
+
+                if last_status_by_doc.get(doc_key) != current_status:
                     event_data = {
                         "type": "document_status",
                         "data": current_status,
                     }
                     yield f"data: {json.dumps(event_data)}\n\n"
-                    last_status = current_status
-            
-            # Wait before next check
+                    last_status_by_doc[doc_key] = current_status
+
             await asyncio.sleep(2)
-            
+
         except asyncio.CancelledError:
             break
         except Exception as e:
