@@ -43,13 +43,14 @@ async def search_documents(
 ) -> SuccessResponse[SearchResponse]:
     """Search documents."""
     from app.services.search import search_service
+    from app.services.tenant import filter_doc_ids_for_org
 
     start_time = time.time()
     
-    # Extract doc_id filters if present
+    # Extract doc_id filters if present; drop IDs from other tenants
     doc_ids = None
     if data.filters and data.filters.doc_ids:
-        doc_ids = data.filters.doc_ids
+        doc_ids = await filter_doc_ids_for_org(db, org_id, data.filters.doc_ids)
 
     # Perform search
     results = await search_service.search(
@@ -125,12 +126,13 @@ async def rag_answer(
 ) -> SuccessResponse[RAGResponse]:
     """Get AI-generated answer using RAG."""
     from app.services.rag import rag_service
+    from app.services.tenant import filter_doc_ids_for_org
 
     start_time = time.time()
     
     doc_ids = None
     if data.filters and data.filters.doc_ids:
-        doc_ids = data.filters.doc_ids
+        doc_ids = await filter_doc_ids_for_org(db, org_id, data.filters.doc_ids)
 
     # Get answer from service
     answer_result = await rag_service.answer(
