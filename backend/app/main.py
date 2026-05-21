@@ -74,9 +74,8 @@ app.add_middleware(RateLimitMiddleware)
 @app.middleware("http")
 async def add_request_id_and_timing(request: Request, call_next):
     """Add request ID and timing to all requests."""
-    import uuid
     from app.services.monitoring import monitoring_service
-    
+
     request_id = str(uuid.uuid4())[:8]
     start_time = time.time()
     

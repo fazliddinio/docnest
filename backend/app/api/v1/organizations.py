@@ -1,6 +1,5 @@
 """Organization management endpoints."""
 
-import re
 from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
@@ -17,6 +16,7 @@ from app.api.deps import (
     OrgViewer,
 )
 from app.core.database import get_db
+from app.core.slugs import slugify
 from app.models.document import Document
 from app.models.organization import Organization, OrganizationMembership, OrgRole
 from app.models.user import User
@@ -43,13 +43,10 @@ from app.schemas.organization import (
 router = APIRouter()
 
 
-def generate_slug(name: str) -> str:
-    """Generate URL-friendly slug."""
-    slug = name.lower().strip()
-    slug = re.sub(r"[^\w\s-]", "", slug)
-    slug = re.sub(r"[\s_]+", "-", slug)
-    slug = re.sub(r"-+", "-", slug)
-    return slug[:100]
+# `generate_slug` lives in app/core/slugs.py — kept as a local alias
+# below for any external import sites; new callers should import
+# `slugify` directly.
+generate_slug = slugify
 
 
 @router.post(
@@ -67,7 +64,7 @@ async def create_organization(
     Current user becomes the owner.
     """
     # Generate or validate slug
-    slug = data.slug or generate_slug(data.name)
+    slug = data.slug or slugify(data.name)
     
     # Check slug uniqueness
     result = await db.execute(

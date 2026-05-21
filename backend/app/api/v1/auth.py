@@ -1,7 +1,6 @@
 """Authentication endpoints."""
 
 import hashlib
-import re
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 from uuid import UUID
@@ -14,6 +13,7 @@ from sqlalchemy.orm import selectinload
 from app.api.deps import CurrentUser, CurrentUserWithOrgs
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.slugs import slugify
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -48,20 +48,10 @@ from app.schemas.common import SuccessResponse
 router = APIRouter()
 
 
-def generate_slug(name: str) -> str:
-    """Generate a URL-friendly slug from a name.
-    
-    Args:
-        name: Organization name.
-        
-    Returns:
-        URL-friendly slug.
-    """
-    slug = name.lower().strip()
-    slug = re.sub(r"[^\w\s-]", "", slug)
-    slug = re.sub(r"[\s_]+", "-", slug)
-    slug = re.sub(r"-+", "-", slug)
-    return slug[:100]
+# `generate_slug` lives in app/core/slugs.py — kept as a local alias
+# below for any external import sites; new callers should import
+# `slugify` directly.
+generate_slug = slugify
 
 
 @router.post(
@@ -108,7 +98,7 @@ async def register(
     await db.flush()  # Get user ID
     
     # Generate unique slug
-    base_slug = generate_slug(data.organization_name)
+    base_slug = slugify(data.organization_name)
     slug = base_slug
     counter = 1
     
