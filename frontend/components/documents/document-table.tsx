@@ -24,25 +24,13 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import apiClient from '@/lib/api-client';
 import { useAuthStore } from '@/lib/store';
 import { formatDistanceToNow } from 'date-fns';
-// import { useDebounce } from '@/lib/hooks/use-debounce'; 
-
-// Mock debounce hook if missing
-function useDebounceValue<T>(value: T, delay: number): T {
-    const [debouncedValue, setDebouncedValue] = useState(value);
-    const [lastValue, setLastValue] = useState(value);
-
-    if (value !== lastValue) {
-        setLastValue(value);
-        setTimeout(() => setDebouncedValue(value), delay);
-    }
-    return debouncedValue;
-}
+import { useDebouncedValue } from '@/lib/hooks/use-debounced-value';
 
 export function DocumentTable() {
     const { currentOrg } = useAuthStore();
     const [search, setSearch] = useState('');
     const [page, setPage] = useState(1);
-    const debouncedSearch = useDebounceValue(search, 500);
+    const debouncedSearch = useDebouncedValue(search, 500);
     const queryClient = useQueryClient();
 
     const { data, isLoading } = useQuery({
