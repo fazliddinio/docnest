@@ -71,14 +71,14 @@ async def _parse_document(doc_id: UUID) -> dict:
                     doc_id=document.id,
                     page_number=page.page_number,
                     raw_text=page.text,
-                    metadata=page.metadata,
+                    page_metadata=page.metadata,
                 )
                 db.add(db_page)
-            
+
             # Update document
             document.status = DocStatus.PARSED
             document.page_count = parsed.page_count
-            document.metadata = {**document.metadata, **parsed.metadata}
+            document.doc_metadata = {**(document.doc_metadata or {}), **parsed.metadata}
             
             await db.commit()
             
@@ -175,7 +175,7 @@ async def _index_document(doc_id: UUID, reindex: bool = False) -> dict:
                     text_tokens=chunk.token_count,
                     section_heading=chunk.section_heading,
                     is_table_chunk=chunk.is_table_chunk,
-                    metadata=chunk.metadata,
+                    chunk_metadata=chunk.metadata,
                     embedding_model=settings.openai_embedding_model,
                 )
                 db.add(db_chunk)
