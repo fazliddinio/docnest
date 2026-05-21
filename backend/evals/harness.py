@@ -241,8 +241,15 @@ class StubQdrant:
         # via hybrid_search's RRF. That's intentional — see module docstring.
         return []
 
-    def delete_by_doc_id(self, doc_id) -> None:
-        self.points = [p for p in self.points if p["payload"].get("doc_id") != str(doc_id)]
+    def delete_by_doc_id(self, doc_id, org_id=None) -> None:
+        self.points = [
+            p
+            for p in self.points
+            if not (
+                p["payload"].get("doc_id") == str(doc_id)
+                and (org_id is None or p["payload"].get("org_id") == str(org_id))
+            )
+        ]
 
 
 class StubEmbeddings:

@@ -145,11 +145,12 @@ class QdrantService:
             for r in results
         ]
     
-    def delete_by_doc_id(self, doc_id: UUID) -> None:
-        """Delete all vectors for a document.
+    def delete_by_doc_id(self, doc_id: UUID, org_id: UUID) -> None:
+        """Delete all vectors for a document within an organization.
         
         Args:
             doc_id: Document ID to delete vectors for.
+            org_id: Organization ID (REQUIRED for multi-tenancy).
         """
         self.client.delete(
             collection_name=self.collection_name,
@@ -159,7 +160,11 @@ class QdrantService:
                         models.FieldCondition(
                             key="doc_id",
                             match=models.MatchValue(value=str(doc_id)),
-                        )
+                        ),
+                        models.FieldCondition(
+                            key="org_id",
+                            match=models.MatchValue(value=str(org_id)),
+                        ),
                     ]
                 )
             ),
