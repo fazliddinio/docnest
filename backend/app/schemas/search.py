@@ -1,12 +1,20 @@
 """Search schemas."""
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import Field
 
 from app.models.logs import SearchMode
 from app.schemas.common import BaseSchema
+
+
+class ChatMessage(BaseSchema):
+    """Single turn in a conversational RAG session."""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=2000)
 
 
 class DateRange(BaseSchema):
@@ -22,6 +30,9 @@ class SearchFilters(BaseSchema):
     doc_ids: list[UUID] | None = None
     categories: list[str] | None = None
     date_range: DateRange | None = None
+    uploaded_by_user_ids: list[UUID] | None = None
+    tags: list[str] | None = None
+    mime_types: list[str] | None = None
 
 
 class SearchRequest(BaseSchema):
@@ -79,6 +90,7 @@ class RAGRequest(BaseSchema):
     question: str = Field(..., min_length=3, max_length=500)
     filters: SearchFilters = Field(default_factory=SearchFilters)
     config: RAGConfig = Field(default_factory=RAGConfig)
+    conversation_history: list[ChatMessage] = Field(default_factory=list)
 
 
 class CitationDocument(BaseSchema):

@@ -43,23 +43,25 @@ async def search_documents(
 ) -> SuccessResponse[SearchResponse]:
     """Search documents."""
     from app.services.search import search_service
+    from app.services.search_filters import SearchFilterParams
     from app.services.tenant import filter_doc_ids_for_org
 
     start_time = time.time()
-    
-    # Extract doc_id filters if present; drop IDs from other tenants
-    doc_ids = None
-    if data.filters and data.filters.doc_ids:
-        doc_ids = await filter_doc_ids_for_org(db, org_id, data.filters.doc_ids)
 
-    # Perform search
+    filter_params = SearchFilterParams.from_schema(data.filters)
+    if data.filters and data.filters.doc_ids:
+        filter_params.doc_ids = await filter_doc_ids_for_org(
+            db, org_id, data.filters.doc_ids
+        )
+
     results = await search_service.search(
         query=data.query,
         org_id=org_id,
         mode=data.mode,
         limit=data.limit,
-        doc_ids=doc_ids,
+        doc_ids=filter_params.doc_ids,
         db=db,
+        filters=filter_params,
     )
     
     # Transform to schema
@@ -126,15 +128,19 @@ async def rag_answer(
 ) -> SuccessResponse[RAGResponse]:
     """Get AI-generated answer using RAG."""
     from app.services.rag import rag_service
+    from app.services.search_filters import SearchFilterParams
     from app.services.tenant import filter_doc_ids_for_org
 
     start_time = time.time()
-    
-    doc_ids = None
-    if data.filters and data.filters.doc_ids:
-        doc_ids = await filter_doc_ids_for_org(db, org_id, data.filters.doc_ids)
 
-    # Get answer from service
+    filter_params = SearchFilterParams.from_schema(data.filters)
+    if data.filters and data.filters.doc_ids:
+        filter_params.doc_ids = await filter_doc_ids_for_org(
+            db, org_id, data.filters.doc_ids
+        )
+
+    history = [m.model_dump() for m in data.conversation_history]
+
     answer_result = await rag_service.answer(
         question=data.question,
         org_id=org_id,
@@ -143,7 +149,9 @@ async def rag_answer(
         max_tokens=data.config.max_tokens or 500,
         temperature=data.config.temperature,
         model=data.config.model,
-        doc_ids=doc_ids,
+        doc_ids=filter_params.doc_ids,
+        filters=filter_params,
+        conversation_history=history,
     )
     
     latency_ms = int((time.time() - start_time) * 1000)

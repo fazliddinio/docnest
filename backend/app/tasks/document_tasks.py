@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from celery import shared_task
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import sessionmaker
 
@@ -21,6 +21,13 @@ from app.models.document import (
 )
 from app.services.chunking import chunking_service
 from app.services.embeddings import embeddings_service
+from app.services.ingestion import (
+    build_idempotency_key,
+    clear_document_index,
+    clear_document_pages,
+    deduplicate_chunks,
+    hash_bytes,
+)
 from app.services.parsing import ParserFactory
 from app.services.qdrant import qdrant_service
 from app.services.storage import storage_service
@@ -70,10 +77,29 @@ async def _parse_document(doc_id: UUID) -> dict:
                 document.storage_key,
                 org_id=document.org_id,
             )
-            
+            content_hash = hash_bytes(content)
+            existing_meta = document.doc_metadata or {}
+            parse_key = build_idempotency_key(document.id, content_hash, "parse")
+
+            # Idempotent skip when already parsed with identical content
+            if (
+                document.status == DocStatus.PARSED
+                and existing_meta.get("content_hash") == content_hash
+                and document.page_count > 0
+            ):
+                return {
+                    "status": "success",
+                    "page_count": document.page_count,
+                    "skipped": True,
+                    "idempotency_key": parse_key,
+                }
+
+            # Safe retry: replace any partial pages from a failed attempt
+            await clear_document_pages(db, document.id)
+
             # Parse document
             parsed = ParserFactory.parse_document(content, document.mime_type)
-            
+
             # Save pages
             for page in parsed.pages:
                 db_page = DocumentPage(
@@ -87,13 +113,19 @@ async def _parse_document(doc_id: UUID) -> dict:
             # Update document
             document.status = DocStatus.PARSED
             document.page_count = parsed.page_count
-            document.doc_metadata = {**(document.doc_metadata or {}), **parsed.metadata}
-            
+            document.doc_metadata = {
+                **existing_meta,
+                **parsed.metadata,
+                "content_hash": content_hash,
+                "parse_idempotency_key": parse_key,
+            }
+
             await db.commit()
-            
+
             return {
                 "status": "success",
                 "page_count": parsed.page_count,
+                "idempotency_key": parse_key,
             }
             
         except Exception as e:
@@ -141,19 +173,43 @@ async def _index_document(doc_id: UUID, reindex: bool = False) -> dict:
         await db.commit()
         
         try:
-            # If reindexing, delete existing chunks
-            if reindex:
-                # Delete from Qdrant
-                qdrant_service.delete_by_doc_id(document.id, document.org_id)
-                
-                # Delete from database
-                await db.execute(
-                    DocumentChunk.__table__.delete().where(
-                        DocumentChunk.doc_id == document.id
+            content_hash = (document.doc_metadata or {}).get("content_hash")
+            index_key = (
+                build_idempotency_key(document.id, content_hash, "index")
+                if content_hash
+                else None
+            )
+
+            # Idempotent skip when already indexed for this content hash
+            if (
+                not reindex
+                and document.status == DocStatus.INDEXED
+                and index_key
+                and (document.doc_metadata or {}).get("index_idempotency_key") == index_key
+            ):
+                chunk_count = (
+                    await db.execute(
+                        select(func.count())
+                        .select_from(DocumentChunk)
+                        .where(DocumentChunk.doc_id == document.id)
                     )
-                )
-                await db.commit()
-            
+                ).scalar_one()
+                if chunk_count > 0:
+                    job.status = IndexStatus.SUCCESS
+                    job.chunk_count = chunk_count
+                    job.completed_at = datetime.now(timezone.utc).isoformat()
+                    await db.commit()
+                    return {
+                        "status": "success",
+                        "chunk_count": chunk_count,
+                        "skipped": True,
+                        "idempotency_key": index_key,
+                    }
+
+            # Always replace existing vectors/chunks (fixes re-upload leak)
+            await clear_document_index(db, document)
+            await db.commit()
+
             # Load pages
             result = await db.execute(
                 select(DocumentPage)
@@ -161,14 +217,17 @@ async def _index_document(doc_id: UUID, reindex: bool = False) -> dict:
                 .order_by(DocumentPage.page_number)
             )
             pages = result.scalars().all()
-            
+
             if not pages:
                 raise ValueError("No pages found for document")
-            
-            # Chunk all pages
-            page_data = [(p.page_number, p.raw_text) for p in pages]
+
+            # Chunk all pages with structural metadata
+            page_data = [
+                (p.page_number, p.raw_text, p.page_metadata or {}) for p in pages
+            ]
             chunks = chunking_service.chunk_pages(page_data)
-            
+            chunks, dedup_skipped = deduplicate_chunks(chunks)
+
             if not chunks:
                 raise ValueError("No chunks generated from document")
             
@@ -209,26 +268,42 @@ async def _index_document(doc_id: UUID, reindex: bool = False) -> dict:
                     "page_number": chunk.page_number,
                     "section_heading": chunk.section_heading,
                     "is_table": chunk.is_table_chunk,
+                    "content_hash": (chunk.metadata or {}).get("content_hash"),
+                    "category": (
+                        document.category.value if document.category else None
+                    ),
+                    "uploaded_by_user_id": str(document.uploaded_by_user_id),
+                    "mime_type": document.mime_type,
+                    "tags": (document.doc_metadata or {}).get("tags") or [],
                     "embedding_model": settings.openai_embedding_model,
-                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "created_at": document.created_at.isoformat()
+                    if document.created_at
+                    else datetime.now(timezone.utc).isoformat(),
                 }
                 for c, chunk in zip(db_chunks, chunks)
             ]
-            
+
             qdrant_service.upsert_vectors(chunk_ids, embeddings, payloads)
-            
+
             # Update job and document
             job.status = IndexStatus.SUCCESS
             job.chunk_count = len(chunks)
             job.completed_at = datetime.now(timezone.utc).isoformat()
-            
+
             document.status = DocStatus.INDEXED
-            
+            document.doc_metadata = {
+                **(document.doc_metadata or {}),
+                "index_idempotency_key": index_key,
+                "dedup_skipped_chunks": dedup_skipped,
+            }
+
             await db.commit()
-            
+
             return {
                 "status": "success",
                 "chunk_count": len(chunks),
+                "dedup_skipped": dedup_skipped,
+                "idempotency_key": index_key,
             }
             
         except Exception as e:
