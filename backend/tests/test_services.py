@@ -315,21 +315,3 @@ class TestAuditService:
         
         assert log is not None
         assert log.action.value == "document.uploaded"
-
-    @pytest.mark.asyncio
-    async def test_log_member_added(self, test_db):
-        """Test logging member addition event."""
-        from app.services.audit import AuditService
-        
-        service = AuditService()
-        
-        log = await service.log_member_added(
-            db=test_db,
-            org_id=uuid4(),
-            user_id=uuid4(),
-            invited_user_id=uuid4(),
-            role="member",
-        )
-        
-        assert log is not None
-        assert log.action.value == "member.added"

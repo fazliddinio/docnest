@@ -1,7 +1,7 @@
 """Unit tests for rate limiting service."""
 
 import pytest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi import HTTPException, status
 
 from app.services.rate_limit import RateLimiter, check_rate_limit, RATE_LIMITS

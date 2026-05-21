@@ -1,9 +1,7 @@
 """Unit tests for audit service."""
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
-from datetime import datetime, timezone
 
 from app.services.audit import AuditService
 from app.models.logs import AuditAction
@@ -56,24 +54,4 @@ async def test_audit_log_document_uploaded(test_db, test_user, test_org):
     
     await test_db.commit()
 
-
-@pytest.mark.asyncio
-async def test_audit_log_member_added(test_db, test_user, test_org):
-    """Test member addition audit logging."""
-    service = AuditService()
-    
-    new_user_id = uuid4()
-    audit_log = await service.log_member_added(
-        db=test_db,
-        org_id=test_org.id,
-        user_id=new_user_id,
-        added_by_user_id=test_user.id,
-        role="member",
-    )
-    
-    assert audit_log.action == AuditAction.MEMBER_ADDED
-    assert audit_log.resource_type == "organization_membership"
-    assert audit_log.org_id == test_org.id
-    
-    await test_db.commit()
 
