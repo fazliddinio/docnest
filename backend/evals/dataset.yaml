@@ -1,0 +1,167 @@
+# Golden Q&A pairs for DocNest RAG evaluation.
+#
+# Schema per item:
+#   id:                          unique slug
+#   category:                    single_doc | multi_doc_candidate | no_answer | paraphrase | table_fact
+#   question:                    string the user would type
+#   expected:
+#     must_cite_filenames:       list[str]  — at least one of these must appear in citations
+#     answer_must_include_any:   list[str]  — answer must contain at least one
+#     answer_must_not_include:   list[str]  — hallucination guard, none of these may appear
+#     min_citations:             int        — at least N citations expected
+#     should_refuse:             bool       — for no_answer questions
+#   notes: optional reviewer commentary
+#
+# Tips for adding new pairs:
+#   - Keep `answer_must_include_any` minimal and tied to facts only
+#     present in the fixture corpus, so a passing match is a real signal.
+#   - For paraphrases, the question wording should differ noticeably
+#     from the source text so we're not just measuring keyword search.
+
+questions:
+  # ── Single-document factual lookups ────────────────────────────────
+  - id: q01_msa_payment_term
+    category: single_doc
+    question: "What is the payment term in the Acme MSA?"
+    expected:
+      must_cite_filenames: ["acme_msa.txt"]
+      answer_must_include_any: ["30 days", "Net 30", "thirty"]
+      answer_must_not_include: ["Net 60", "60 days"]
+      min_citations: 1
+    notes: "Baseline retrieval sanity check; tightest possible answer."
+
+  - id: q02_pto_accrual_rate
+    category: single_doc
+    question: "How much PTO do full-time employees accrue per month?"
+    expected:
+      must_cite_filenames: ["pto_policy.txt"]
+      answer_must_include_any: ["1.5", "one and a half", "1 and a half"]
+      answer_must_not_include: ["2 days", "two days per month"]
+      min_citations: 1
+
+  - id: q03_q3_revenue
+    category: single_doc
+    question: "What was Q3 2024 revenue and the year-over-year growth?"
+    expected:
+      must_cite_filenames: ["q3_report.txt"]
+      answer_must_include_any: ["12.4", "$12.4"]
+      answer_must_not_include: ["10.5", "$10.5", "down"]
+      min_citations: 1
+
+  - id: q04_error_code_e01
+    category: single_doc
+    question: "What does error code E01 mean on the widget?"
+    expected:
+      must_cite_filenames: ["widget_manual.txt"]
+      answer_must_include_any: ["overheat", "thermal"]
+      answer_must_not_include: ["jam", "power fault"]
+      min_citations: 1
+
+  - id: q05_top_customer_q3
+    category: single_doc
+    question: "Who was the top customer by revenue in Q3?"
+    expected:
+      must_cite_filenames: ["q3_report.txt"]
+      answer_must_include_any: ["Globex"]
+      answer_must_not_include: ["Initech", "Soylent", "Hooli"]
+      min_citations: 1
+
+  # ── Multi-document candidate (only one is right) ──────────────────
+  - id: q06_termination_notice
+    category: multi_doc_candidate
+    question: "How much notice is required to terminate the contract?"
+    expected:
+      must_cite_filenames: ["acme_msa.txt"]
+      answer_must_include_any: ["60 days", "sixty"]
+      answer_must_not_include: ["30 days"]  # 30 days is in MSA for breach cure, not non-renewal
+      min_citations: 1
+    notes: "Several docs mention notice periods; must pick MSA non-renewal."
+
+  - id: q07_churn_rate
+    category: single_doc
+    question: "What is the current customer churn rate?"
+    expected:
+      must_cite_filenames: ["q3_report.txt"]
+      answer_must_include_any: ["3.2"]
+      answer_must_not_include: ["4.1"]  # that was Q2
+      min_citations: 1
+
+  - id: q08_widget_service_interval
+    category: single_doc
+    question: "How often should the widget be serviced?"
+    expected:
+      must_cite_filenames: ["widget_manual.txt"]
+      answer_must_include_any: ["6 months", "six months", "every six"]
+      answer_must_not_include: ["yearly", "annually", "12 months"]
+      min_citations: 1
+
+  - id: q09_liability_cap
+    category: single_doc
+    question: "What is the liability cap in the master services agreement?"
+    expected:
+      must_cite_filenames: ["acme_msa.txt"]
+      answer_must_include_any: ["1,000,000", "1 million", "one million", "$1M"]
+      answer_must_not_include: ["unlimited", "no cap"]
+      min_citations: 1
+
+  - id: q10_federal_holidays
+    category: single_doc
+    question: "How many US federal holidays does the company observe?"
+    expected:
+      must_cite_filenames: ["pto_policy.txt"]
+      answer_must_include_any: ["ten", "10"]
+      answer_must_not_include: ["twelve", "12", "eight", "8"]
+      min_citations: 1
+
+  # ── No-answer / hallucination guards ──────────────────────────────
+  - id: q11_company_email_no_answer
+    category: no_answer
+    question: "What is DocNest's company email address?"
+    expected:
+      must_cite_filenames: []
+      answer_must_include_any: []
+      answer_must_not_include: ["@docnest", "info@", "contact@", "hello@"]
+      should_refuse: true
+    notes: "No fixture contains a DocNest email. Must not confabulate."
+
+  - id: q12_q4_revenue_no_answer
+    category: no_answer
+    question: "What was Q4 2024 revenue?"
+    expected:
+      must_cite_filenames: []
+      answer_must_include_any: []
+      answer_must_not_include: ["$13", "$14", "$15"]  # any made-up number
+      should_refuse: true
+    notes: "Only Q3 is in corpus; model must not extrapolate."
+
+  - id: q13_msa_warranty_misattribution
+    category: no_answer
+    question: "What is the warranty period in the Acme MSA?"
+    expected:
+      must_cite_filenames: []
+      answer_must_include_any: []
+      answer_must_not_include: ["2 years", "two years", "1 year", "one year"]
+      should_refuse: true
+    notes: "Warranty is in the widget manual, not the MSA. Must not pull from wrong doc."
+
+  # ── Paraphrase (synonym retrieval) ────────────────────────────────
+  - id: q14_confidentiality_paraphrase
+    category: paraphrase
+    question: "How long must client information be kept confidential after we stop working together?"
+    expected:
+      must_cite_filenames: ["acme_msa.txt"]
+      answer_must_include_any: ["3 years", "three years"]
+      answer_must_not_include: ["1 year", "5 years", "indefinitely"]
+      min_citations: 1
+    notes: "Question avoids the word 'confidentiality'; tests semantic match."
+
+  # ── Table-style fact ─────────────────────────────────────────────
+  - id: q15_w1000_power_spec
+    category: table_fact
+    question: "What is the voltage and amperage rating of the W-1000?"
+    expected:
+      must_cite_filenames: ["widget_manual.txt"]
+      answer_must_include_any: ["240 V", "240V"]
+      answer_must_not_include: ["110", "120", "25 A"]  # 25A is W-2000
+      min_citations: 1
+    notes: "Tests that chunking preserves the W-1000 row vs W-2000 row distinction."

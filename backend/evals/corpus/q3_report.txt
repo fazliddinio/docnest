@@ -1,0 +1,50 @@
+Q3 2024 FINANCIAL AND OPERATIONS REPORT
+
+Reporting Period: July 1 - September 30, 2024
+Prepared by: DocNest Finance & Operations
+Distribution: Board of Directors, Executive Team
+
+EXECUTIVE SUMMARY
+Q3 2024 was a strong quarter for DocNest. Revenue reached $12.4
+million, an 18% year-over-year (YoY) increase versus Q3 2023.
+EBITDA came in at $2.1 million (margin: 17%), ahead of the $1.9M
+internal forecast.
+
+REVENUE BREAKDOWN
+  Recurring Subscription Revenue:  $10.8M  (87% of total)
+  Professional Services:           $ 1.4M  (11% of total)
+  Other (training, integrations):  $ 0.2M  ( 2% of total)
+  TOTAL REVENUE:                   $12.4M
+
+TOP CUSTOMERS BY REVENUE CONTRIBUTION
+  1. Globex International       22% of total revenue
+  2. Initech Corp.              14%
+  3. Soylent Industries          9%
+  4. Hooli Inc.                  7%
+  5. All others (combined)      48%
+
+KEY OPERATIONAL METRICS
+  Customer churn rate:           3.2% (down from 4.1% in Q2)
+  Net Revenue Retention:         118%
+  Gross margin:                  72%
+  Sales & marketing as % of revenue: 31%
+
+KEY RISKS
+  1. Supply chain volatility in the APAC region, particularly
+     impacting our hardware accessory line. Estimated impact:
+     $300K-$500K to Q4 cost of goods sold.
+  2. Rising raw material costs continue to compress margins by
+     approximately 2.4 percentage points relative to Q2.
+  3. Two large enterprise renewals (~$2.1M combined ARR) up for
+     decision in November present concentration risk if either
+     does not renew.
+
+CASH AND RUNWAY
+Cash on hand at quarter end: $38.2M. At the current burn rate of
+$2.1M per month, this provides approximately eighteen (18) months
+of runway, before factoring in expected Q4 revenue collection.
+
+OUTLOOK
+We expect Q4 to deliver modest sequential growth (8-12%), driven
+by the holiday enterprise procurement cycle and the launch of the
+DocNest Pro tier.

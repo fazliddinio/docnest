@@ -1,0 +1,65 @@
+WIDGET-1000 / WIDGET-2000 USER MANUAL
+
+Models Covered: W-1000, W-2000
+Document Revision: 3.2
+Date: March 2024
+
+1. SPECIFICATIONS
+  Model W-1000:
+    Power:           240 V AC, 15 A
+    Frequency:       50/60 Hz
+    Weight:          12.4 kg
+    Duty cycle:      80% continuous
+
+  Model W-2000:
+    Power:           240 V AC, 25 A
+    Frequency:       50/60 Hz
+    Weight:          18.7 kg
+    Duty cycle:      100% continuous
+
+2. WARRANTY
+Both the W-1000 and W-2000 are covered by a two (2) year limited
+warranty from the date of original purchase. The warranty covers
+defects in materials and workmanship under normal use. It does
+not cover damage from misuse, unauthorized modification, or
+exposure to liquids beyond the IP rating.
+
+3. SCHEDULED SERVICE
+Authorized service is required every six (6) months. Skipping
+scheduled service voids the warranty. Service must be performed
+by an Acme-authorized technician using OEM replacement parts.
+
+4. REPLACEMENT PARTS
+  Drive belt:             P/N 4471
+  Heating element:        P/N 4472
+  Control board (W-1000): P/N 4480
+  Control board (W-2000): P/N 4481
+  External fuse (15A):    P/N 4490
+  External fuse (25A):    P/N 4491
+
+Order replacement parts by part number through the Acme parts
+portal or your authorized distributor.
+
+5. ERROR CODES
+The widget displays a flashing two-character code on the front
+panel when a fault is detected. The most common codes:
+
+  E01  Overheat. Unit has exceeded thermal limits. Power off
+       and allow 30 minutes to cool before restarting.
+
+  E02  Jam detected in feed mechanism. Open the access panel,
+       clear obstruction, and press RESET.
+
+  E03  Power fault. Check the external fuse (P/N 4490 for
+       W-1000 or P/N 4491 for W-2000).
+
+  E04  Control board communication lost. Power cycle the unit.
+       If the error persists, contact authorized service.
+
+  E99  Internal firmware error. Do not attempt to service in
+       the field. Contact Acme support.
+
+6. SUPPORT
+Phone: 1-800-555-0199
+Email: support@acme-widgets.example
+Hours: Mon-Fri, 8:00 AM - 6:00 PM ET

@@ -1,0 +1,51 @@
+MASTER SERVICES AGREEMENT
+
+This Master Services Agreement ("Agreement") is entered into between
+Acme Corporation, a Delaware corporation ("Provider"), and Globex
+International Ltd. ("Client"), effective January 1, 2024.
+
+1. SERVICES
+Provider shall deliver the platform services described in each
+mutually executed Statement of Work ("SOW") referencing this
+Agreement.
+
+2. FEES AND PAYMENT
+Client shall pay all undisputed invoices within thirty (30) days
+of receipt (Net 30). Late payments accrue interest at 1.0% per
+month or the maximum rate permitted by law, whichever is lower.
+All fees are stated in US Dollars.
+
+3. TERM AND TERMINATION
+The initial term is twelve (12) months and shall auto-renew for
+successive twelve (12) month periods unless either party provides
+sixty (60) days written notice of non-renewal. Either party may
+terminate this Agreement for material breach if such breach is
+not cured within thirty (30) days of written notice.
+
+4. CONFIDENTIALITY
+Each party shall protect the other party's Confidential Information
+for a period of three (3) years following the date of disclosure,
+using at least the same degree of care it uses to protect its own
+confidential information of like importance.
+
+5. LIMITATION OF LIABILITY
+Neither party's aggregate liability arising out of or related to
+this Agreement shall exceed one million US dollars ($1,000,000).
+This cap does not apply to breaches of confidentiality, indemnity
+obligations, or willful misconduct.
+
+6. DATA PROTECTION
+Provider shall process Personal Data in accordance with the GDPR
+(EU 2016/679) and the California Consumer Privacy Act (CCPA).
+A Data Processing Addendum is attached as Exhibit A.
+
+7. GOVERNING LAW
+This Agreement is governed by the laws of the State of Delaware,
+without regard to its conflict of laws principles. Any dispute
+shall be resolved exclusively in the state or federal courts
+located in Wilmington, Delaware.
+
+8. ENTIRE AGREEMENT
+This Agreement, together with any executed SOWs, constitutes the
+entire agreement of the parties and supersedes all prior oral or
+written agreements relating to the subject matter hereof.
