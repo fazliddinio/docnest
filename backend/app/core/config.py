@@ -88,6 +88,27 @@ class Settings(BaseSettings):
     chunk_max_size_tokens: int = 1000
     chunk_overlap_tokens: int = 200
     chunk_min_size_tokens: int = 100
+
+    # Ingestion limits (backpressure)
+    ingestion_max_pdf_pages: int = 500
+    ingestion_max_xlsx_rows_per_sheet: int = 5000
+    ingestion_xlsx_row_group_size: int = 50
+    ingestion_pdf_min_text_chars: int = 30  # below → flagged needs_ocr
+
+    # Search / retrieval
+    search_rrf_k: int = 60
+    search_retrieve_limit: int = 40
+    search_rerank_output_k: int = 8
+    search_reranker: Literal["none", "lexical", "cohere"] = "lexical"
+    search_semantic_score_threshold: float = 0.0
+    search_min_score_threshold: float = 0.35
+    rag_min_relevance_score: float = 1.0
+    cohere_api_key: str = ""
+    cohere_rerank_model: str = "rerank-english-v3.0"
+
+    # Query rewriting
+    query_rewrite_model: str = "gpt-4-turbo"
+    query_rewrite_cache_enabled: bool = True
     
     # Monitoring
     sentry_dsn: str | None = None

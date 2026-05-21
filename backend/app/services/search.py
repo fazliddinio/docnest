@@ -1,22 +1,26 @@
 """Search service for semantic, keyword, and hybrid search."""
 
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, replace
+from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.models.document import Document, DocumentChunk
 from app.models.logs import SearchMode
 from app.services.embeddings import embeddings_service
-from app.services.qdrant import qdrant_service
+from app.services.qdrant import PayloadFilterParams, qdrant_service
+from app.services.rerank import get_reranker
+from app.services.rrf import reciprocal_rank_fusion
+from app.services.search_filters import SearchFilterParams
 
 
 @dataclass
 class SearchResultItem:
     """Individual search result."""
-    
+
     chunk_id: UUID
     doc_id: UUID
     score: float
@@ -26,47 +30,35 @@ class SearchResultItem:
     is_table: bool
     document_filename: str
     document_category: str | None
+    semantic_score: float | None = None
+    keyword_score: float | None = None
 
 
 class SearchService:
     """Service for document search operations."""
-    
-    async def semantic_search(
-        self,
-        query: str,
-        org_id: UUID,
-        limit: int = 10,
-        doc_ids: list[UUID] | None = None,
-        db: AsyncSession | None = None,
-    ) -> list[SearchResultItem]:
-        """Perform semantic search using vector similarity.
-        
-        Args:
-            query: The search query.
-            org_id: Organization ID (for multi-tenancy).
-            limit: Maximum number of results.
-            doc_ids: Optional filter by document IDs.
-            db: Database session for fetching document info.
-            
-        Returns:
-            List of search results ordered by relevance.
-        """
-        # Generate query embedding
-        query_embedding = await embeddings_service.embed_text(query)
-        
-        # Search in Qdrant
-        results = qdrant_service.search(
-            query_vector=query_embedding,
-            org_id=org_id,
-            limit=limit,
-            doc_ids=doc_ids,
+
+    def _payload_filters(self, filters: SearchFilterParams | None) -> PayloadFilterParams | None:
+        if filters is None:
+            return None
+        return PayloadFilterParams(
+            doc_ids=filters.doc_ids,
+            categories=filters.categories,
+            uploaded_by_user_ids=filters.uploaded_by_user_ids,
+            tags=filters.tags,
+            mime_types=filters.mime_types,
+            created_after=filters.date_range_start,
+            created_before=filters.date_range_end,
         )
-        
-        if not results or not db:
+
+    async def _hydrate_chunks(
+        self,
+        db: AsyncSession,
+        org_id: UUID,
+        chunk_scores: list[tuple[UUID, float, float | None, float | None]],
+    ) -> list[SearchResultItem]:
+        if not chunk_scores:
             return []
-        
-        # Fetch chunk and document details
-        chunk_ids = [r.chunk_id for r in results]
+        chunk_ids = [cid for cid, _, _, _ in chunk_scores]
         result = await db.execute(
             select(DocumentChunk, Document)
             .join(Document, DocumentChunk.doc_id == Document.id)
@@ -74,56 +66,125 @@ class SearchService:
             .where(DocumentChunk.org_id == org_id)
             .where(Document.deleted_at.is_(None))
         )
-        chunk_map = {
-            row[0].id: (row[0], row[1])
-            for row in result.fetchall()
-        }
-        
-        # Build search results
-        search_results = []
-        for r in results:
-            if r.chunk_id in chunk_map:
-                chunk, doc = chunk_map[r.chunk_id]
-                search_results.append(SearchResultItem(
+        chunk_map = {row[0].id: (row[0], row[1]) for row in result.fetchall()}
+
+        items: list[SearchResultItem] = []
+        for chunk_id, score, sem, kw in chunk_scores:
+            if chunk_id not in chunk_map:
+                continue
+            chunk, doc = chunk_map[chunk_id]
+            category = doc.category.value if doc.category else None
+            items.append(
+                SearchResultItem(
                     chunk_id=chunk.id,
                     doc_id=doc.id,
-                    score=r.score,
+                    score=score,
                     text=chunk.text,
                     page_number=chunk.page_number,
                     section_heading=chunk.section_heading,
                     is_table=chunk.is_table_chunk,
                     document_filename=doc.filename,
-                    document_category=doc.category.value if doc.category else None,
-                ))
-        
-        return search_results
-    
+                    document_category=category,
+                    semantic_score=sem,
+                    keyword_score=kw,
+                )
+            )
+        return items
+
+    async def semantic_search(
+        self,
+        query: str,
+        org_id: UUID,
+        limit: int = 10,
+        doc_ids: list[UUID] | None = None,
+        db: AsyncSession | None = None,
+        filters: SearchFilterParams | None = None,
+    ) -> list[SearchResultItem]:
+        query_embedding = await embeddings_service.embed_text(query)
+        payload_filter = self._payload_filters(filters)
+        effective_doc_ids = doc_ids or (filters.doc_ids if filters else None)
+
+        results = qdrant_service.search(
+            query_vector=query_embedding,
+            org_id=org_id,
+            limit=limit,
+            doc_ids=effective_doc_ids,
+            score_threshold=settings.search_semantic_score_threshold,
+            payload_filter=payload_filter,
+        )
+
+        if not results or not db:
+            return []
+
+        chunk_scores = [
+            (r.chunk_id, r.score, r.score, None) for r in results
+        ]
+        return await self._hydrate_chunks(db, org_id, chunk_scores)
+
     async def keyword_search(
         self,
         query: str,
         org_id: UUID,
         limit: int = 10,
         doc_ids: list[UUID] | None = None,
-        db: AsyncSession = None,
+        db: AsyncSession | None = None,
+        filters: SearchFilterParams | None = None,
     ) -> list[SearchResultItem]:
-        """Perform keyword search using PostgreSQL full-text search.
-        
-        Args:
-            query: The search query.
-            org_id: Organization ID (for multi-tenancy).
-            limit: Maximum number of results.
-            doc_ids: Optional filter by document IDs.
-            db: Database session.
-            
-        Returns:
-            List of search results ordered by relevance.
-        """
         if not db:
             return []
-        
-        # Build the query with ts_rank
+
+        dialect = db.bind.dialect.name if db.bind else "postgresql"
+        if dialect == "sqlite":
+            return await self._keyword_search_sqlite(
+                query, org_id, limit, doc_ids, db, filters
+            )
+        return await self._keyword_search_postgres(
+            query, org_id, limit, doc_ids, db, filters
+        )
+
+    def _filter_clauses(
+        self,
+        filters: SearchFilterParams | None,
+        params: dict,
+        *,
+        table_prefix: str = "d",
+    ) -> str:
+        clauses = []
+        if filters and filters.categories:
+            clauses.append(f" AND {table_prefix}.category = ANY(:categories)")
+            params["categories"] = filters.categories
+        if filters and filters.uploaded_by_user_ids:
+            clauses.append(
+                f" AND {table_prefix}.uploaded_by_user_id = ANY(:uploaded_by)"
+            )
+            params["uploaded_by"] = [str(u) for u in filters.uploaded_by_user_ids]
+        if filters and filters.mime_types:
+            clauses.append(f" AND {table_prefix}.mime_type = ANY(:mime_types)")
+            params["mime_types"] = filters.mime_types
+        if filters and filters.date_range_start:
+            clauses.append(f" AND {table_prefix}.created_at >= :date_start")
+            params["date_start"] = filters.date_range_start
+        if filters and filters.date_range_end:
+            clauses.append(f" AND {table_prefix}.created_at <= :date_end")
+            params["date_end"] = filters.date_range_end
+        if filters and filters.tags:
+            clauses.append(
+                " AND COALESCE(d.doc_metadata::jsonb->'tags', '[]'::jsonb) ?| :tags"
+            )
+            params["tags"] = filters.tags
+        return "".join(clauses)
+
+    async def _keyword_search_postgres(
+        self,
+        query: str,
+        org_id: UUID,
+        limit: int,
+        doc_ids: list[UUID] | None,
+        db: AsyncSession,
+        filters: SearchFilterParams | None,
+    ) -> list[SearchResultItem]:
         sql_query = """
-            SELECT 
+            SELECT
                 c.id as chunk_id,
                 c.doc_id,
                 c.text,
@@ -139,19 +200,16 @@ class SearchService:
               AND d.deleted_at IS NULL
               AND to_tsvector('english', c.text) @@ plainto_tsquery('english', :query)
         """
-        
-        params = {"query": query, "org_id": str(org_id)}
-        
-        if doc_ids:
+        params: dict = {"query": query, "org_id": str(org_id), "limit": limit}
+        effective_doc_ids = doc_ids or (filters.doc_ids if filters else None)
+        if effective_doc_ids:
             sql_query += " AND c.doc_id = ANY(:doc_ids)"
-            params["doc_ids"] = [str(d) for d in doc_ids]
-        
+            params["doc_ids"] = [str(d) for d in effective_doc_ids]
+        sql_query += self._filter_clauses(filters, params)
         sql_query += " ORDER BY score DESC LIMIT :limit"
-        params["limit"] = limit
-        
+
         result = await db.execute(text(sql_query), params)
         rows = result.fetchall()
-        
         return [
             SearchResultItem(
                 chunk_id=UUID(str(row.chunk_id)),
@@ -163,90 +221,143 @@ class SearchService:
                 is_table=row.is_table_chunk,
                 document_filename=row.filename,
                 document_category=row.category,
+                semantic_score=None,
+                keyword_score=float(row.score),
             )
             for row in rows
         ]
-    
+
+    async def _keyword_search_sqlite(
+        self,
+        query: str,
+        org_id: UUID,
+        limit: int,
+        doc_ids: list[UUID] | None,
+        db: AsyncSession,
+        filters: SearchFilterParams | None,
+    ) -> list[SearchResultItem]:
+        """Token overlap fallback when Postgres FTS is unavailable (tests/eval)."""
+        stopwords = {
+            "the", "a", "an", "is", "are", "was", "were", "what", "how", "when",
+            "where", "who", "which", "do", "does", "did", "in", "on", "at", "to",
+            "for", "of", "and", "or", "with", "from", "by", "about",
+        }
+        tokens = [
+            t.strip(".,;:?!()[]\"'").lower()
+            for t in query.split()
+            if t.strip(".,;:?!()[]\"'").lower() not in stopwords and len(t) > 1
+        ]
+        if not tokens:
+            return []
+
+        stmt = (
+            select(DocumentChunk, Document)
+            .join(Document, DocumentChunk.doc_id == Document.id)
+            .where(DocumentChunk.org_id == org_id)
+            .where(Document.deleted_at.is_(None))
+        )
+        effective_doc_ids = doc_ids or (filters.doc_ids if filters else None)
+        if effective_doc_ids:
+            stmt = stmt.where(DocumentChunk.doc_id.in_(effective_doc_ids))
+        if filters and filters.categories:
+            stmt = stmt.where(Document.category.in_(filters.categories))
+        if filters and filters.uploaded_by_user_ids:
+            stmt = stmt.where(
+                Document.uploaded_by_user_id.in_(filters.uploaded_by_user_ids)
+            )
+        if filters and filters.mime_types:
+            stmt = stmt.where(Document.mime_type.in_(filters.mime_types))
+        if filters and filters.date_range_start:
+            stmt = stmt.where(Document.created_at >= filters.date_range_start)
+        if filters and filters.date_range_end:
+            stmt = stmt.where(Document.created_at <= filters.date_range_end)
+
+        result = await db.execute(stmt)
+        scored: list[tuple[float, DocumentChunk, Document]] = []
+        for chunk, doc in result.fetchall():
+            if filters and filters.tags:
+                doc_tags = (doc.doc_metadata or {}).get("tags") or []
+                if not any(t in doc_tags for t in filters.tags):
+                    continue
+            text_lc = chunk.text.lower()
+            score = float(sum(1 for t in tokens if t in text_lc))
+            if score > 0:
+                scored.append((score, chunk, doc))
+        scored.sort(key=lambda x: x[0], reverse=True)
+
+        return [
+            SearchResultItem(
+                chunk_id=chunk.id,
+                doc_id=doc.id,
+                score=score,
+                text=chunk.text,
+                page_number=chunk.page_number,
+                section_heading=chunk.section_heading,
+                is_table=chunk.is_table_chunk,
+                document_filename=doc.filename,
+                document_category=doc.category.value if doc.category else None,
+                semantic_score=None,
+                keyword_score=score,
+            )
+            for score, chunk, doc in scored[:limit]
+        ]
+
     async def hybrid_search(
         self,
         query: str,
         org_id: UUID,
         limit: int = 10,
         doc_ids: list[UUID] | None = None,
-        db: AsyncSession = None,
-        semantic_weight: float = 0.7,
+        db: AsyncSession | None = None,
+        filters: SearchFilterParams | None = None,
+        *,
+        retrieve_limit: int | None = None,
+        rerank: bool = True,
     ) -> list[SearchResultItem]:
-        """Perform hybrid search combining semantic and keyword search.
-        
-        Uses Reciprocal Rank Fusion (RRF) to combine results.
-        
-        Args:
-            query: The search query.
-            org_id: Organization ID (for multi-tenancy).
-            limit: Maximum number of results.
-            doc_ids: Optional filter by document IDs.
-            db: Database session.
-            semantic_weight: Weight for semantic results (0-1).
-            
-        Returns:
-            List of search results ordered by combined relevance.
-        """
-        # Get results from both search methods
+        """Hybrid search: dense + keyword with RRF fusion and optional reranking."""
+        pool = retrieve_limit or settings.search_retrieve_limit
+
         semantic_results = await self.semantic_search(
-            query, org_id, limit=50, doc_ids=doc_ids, db=db
+            query, org_id, limit=pool, doc_ids=doc_ids, db=db, filters=filters
         )
         keyword_results = await self.keyword_search(
-            query, org_id, limit=50, doc_ids=doc_ids, db=db
+            query, org_id, limit=pool, doc_ids=doc_ids, db=db, filters=filters
         )
-        
-        # RRF constant
-        k = 60
-        
-        # Calculate RRF scores
-        rrf_scores: dict[UUID, float] = {}
-        chunk_map: dict[UUID, SearchResultItem] = {}
-        
-        for rank, result in enumerate(semantic_results, 1):
-            rrf_scores[result.chunk_id] = (
-                rrf_scores.get(result.chunk_id, 0) + 
-                semantic_weight / (k + rank)
-            )
-            chunk_map[result.chunk_id] = result
-        
-        keyword_weight = 1 - semantic_weight
-        for rank, result in enumerate(keyword_results, 1):
-            rrf_scores[result.chunk_id] = (
-                rrf_scores.get(result.chunk_id, 0) + 
-                keyword_weight / (k + rank)
-            )
-            if result.chunk_id not in chunk_map:
-                chunk_map[result.chunk_id] = result
-        
-        # Sort by RRF score
-        sorted_chunks = sorted(
-            rrf_scores.items(),
-            key=lambda x: x[1],
-            reverse=True,
-        )[:limit]
-        
-        # Build final results with updated scores
+
+        fused = reciprocal_rank_fusion(
+            [semantic_results, keyword_results],
+            key_fn=lambda r: r.chunk_id,
+            k=settings.search_rrf_k,
+            limit=pool,
+        )
+
+        sem_map = {r.chunk_id: r for r in semantic_results}
+        kw_map = {r.chunk_id: r for r in keyword_results}
+
         results = []
-        for chunk_id, rrf_score in sorted_chunks:
-            result = chunk_map[chunk_id]
-            results.append(SearchResultItem(
-                chunk_id=result.chunk_id,
-                doc_id=result.doc_id,
-                score=rrf_score,
-                text=result.text,
-                page_number=result.page_number,
-                section_heading=result.section_heading,
-                is_table=result.is_table,
-                document_filename=result.document_filename,
-                document_category=result.document_category,
-            ))
-        
+        for item, rrf_score in fused:
+            sem = sem_map.get(item.chunk_id)
+            kw = kw_map.get(item.chunk_id)
+            results.append(
+                replace(
+                    item,
+                    score=rrf_score,
+                    semantic_score=(
+                        sem.semantic_score if sem else item.semantic_score
+                    ),
+                    keyword_score=kw.keyword_score if kw else item.keyword_score,
+                )
+            )
+
+        if rerank and settings.search_reranker != "none":
+            reranker = get_reranker()
+            output_k = min(limit, settings.search_rerank_output_k)
+            results = await reranker.rerank(query, results, top_k=output_k)
+        else:
+            results = results[:limit]
+
         return results
-    
+
     async def search(
         self,
         query: str,
@@ -254,28 +365,22 @@ class SearchService:
         mode: SearchMode = SearchMode.HYBRID,
         limit: int = 10,
         doc_ids: list[UUID] | None = None,
-        db: AsyncSession = None,
+        db: AsyncSession | None = None,
+        filters: SearchFilterParams | None = None,
     ) -> list[SearchResultItem]:
-        """Unified search interface.
-        
-        Args:
-            query: The search query.
-            org_id: Organization ID (for multi-tenancy).
-            mode: Search mode (semantic, keyword, or hybrid).
-            limit: Maximum number of results.
-            doc_ids: Optional filter by document IDs.
-            db: Database session.
-            
-        Returns:
-            List of search results.
-        """
         if mode == SearchMode.SEMANTIC:
-            return await self.semantic_search(query, org_id, limit, doc_ids, db)
+            results = await self.semantic_search(
+                query, org_id, limit, doc_ids, db, filters
+            )
         elif mode == SearchMode.KEYWORD:
-            return await self.keyword_search(query, org_id, limit, doc_ids, db)
-        else:  # HYBRID
-            return await self.hybrid_search(query, org_id, limit, doc_ids, db)
+            results = await self.keyword_search(
+                query, org_id, limit, doc_ids, db, filters
+            )
+        else:
+            results = await self.hybrid_search(
+                query, org_id, limit, doc_ids, db, filters
+            )
+        return results
 
 
-# Singleton instance
 search_service = SearchService()

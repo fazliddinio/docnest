@@ -72,7 +72,7 @@ async def test_rag_service_answer_with_sources():
                 SearchResultItem(
                     chunk_id=uuid4(),
                     doc_id=uuid4(),
-                    score=0.9,
+                    score=2.0,
                     text="Test content",
                     page_number=1,
                     section_heading=None,
@@ -115,6 +115,6 @@ async def test_rag_service_answer_no_sources():
         )
         
         assert isinstance(result, RAGAnswer)
-        assert "couldn't find" in result.answer.lower()
+        assert "don't have information" in result.answer.lower() or "couldn't find" in result.answer.lower()
         assert len(result.sources) == 0
 
