@@ -7,7 +7,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -444,15 +444,16 @@ async def change_password(
         )
     
     user.password_hash = hash_password(data.new_password)
-    
-    # Revoke all refresh tokens (security best practice)
+
+    # Revoke all outstanding refresh tokens so a stolen token can't
+    # mint new access tokens after the user changed their password.
     await db.execute(
-        select(RefreshToken).where(RefreshToken.user_id == user.id)
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user.id)
+        .where(RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(timezone.utc))
     )
-    # Ideally we should update them to be revoked, but for now let's just clear them or leave as is
-    # The requirement didn't specify revoking sessions, but it's good practice.
-    # Let's just update the password for now to keep it simple and safe.
-    
+
     await db.commit()
-    
+
     return SuccessResponse(data=None)
