@@ -1,5 +1,6 @@
 """Document management endpoints."""
 
+import logging
 import uuid as uuid_module
 from datetime import datetime, timezone
 from typing import Annotated
@@ -29,6 +30,7 @@ from app.schemas.document import (
 )
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 @router.post(
@@ -136,8 +138,7 @@ async def upload_document(
         parse_document_task.delay(str(doc_id))
     except Exception as e:
         # Log error but don't fail request (user can reprocess later)
-        import logging
-        logging.error(f"Failed to enqueue parse task for doc {doc_id}: {e}")
+        logger.error("Failed to enqueue parse task for doc %s: %s", doc_id, e)
     
     return SuccessResponse(
         data=DocumentResponse(
@@ -367,8 +368,7 @@ async def delete_document(
         from app.tasks.document_tasks import delete_document_resources_task
         delete_document_resources_task.delay(str(doc_id), document.storage_key)
     except Exception as e:
-        import logging
-        logging.error(f"Failed to enqueue cleanup task for doc {doc_id}: {e}")
+        logger.error("Failed to enqueue cleanup task for doc %s: %s", doc_id, e)
     
     return SuccessResponse(
         data=DeleteResponse(
@@ -404,13 +404,18 @@ async def reindex_document(
             detail={"code": "NOT_FOUND", "message": "Document not found"},
         )
     
-    if document.status not in (DocStatus.PARSED, DocStatus.INDEXED, DocStatus.FAILED):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "code": "VALIDATION_ERROR",
-                "message": f"Cannot reindex document in {document.status.value} status",
-            },
+    # Allow re-triggering processing from any settled state. Useful for
+    # documents stuck in `uploaded` (Celery was down at upload time) or
+    # `failed` (transient error), as well as the original `parsed` /
+    # `indexed` reindex case. If the doc is currently `parsing` or
+    # `indexing` a worker may still be running, but the UI has no way
+    # to tell whether it's genuinely progressing or silently dead, so
+    # we accept the override and let the new job race the old one.
+    if document.status in (DocStatus.PARSING, DocStatus.INDEXING):
+        logger.warning(
+            "Reindex requested while doc %s is in %s state — overriding",
+            doc_id,
+            document.status.value,
         )
     
     # Create new index job
@@ -426,8 +431,7 @@ async def reindex_document(
         from app.tasks.document_tasks import index_document_task
         index_document_task.delay(str(doc_id), reindex=True)
     except Exception as e:
-        import logging
-        logging.error(f"Failed to enqueue reindex task for doc {doc_id}: {e}")
+        logger.error("Failed to enqueue reindex task for doc %s: %s", doc_id, e)
     
     return SuccessResponse(
         data=ReindexResponse(
@@ -437,214 +441,3 @@ async def reindex_document(
         )
     )
 
-
-@router.post(
-    "/organizations/{org_id}/documents/{doc_id}/process",
-    response_model=SuccessResponse[DocumentResponse],
-)
-async def process_document_sync(
-    org_id: UUID,
-    doc_id: UUID,
-    membership: OrgMember,
-    db: Annotated[AsyncSession, Depends(get_db)],
-) -> SuccessResponse[DocumentResponse]:
-    """Process a document synchronously (parse and index).
-    
-    This endpoint processes documents directly without Celery workers.
-    Use this when Celery is not available.
-    """
-    from datetime import timezone
-    from app.core.config import settings
-    from app.models.document import DocumentPage, DocumentChunk, DocumentIndexJob, IndexStatus
-    from app.services.storage import storage_service
-    from app.services.parsing import ParserFactory
-    from app.services.chunking import chunking_service
-    from app.services.embeddings import embeddings_service
-    from app.services.qdrant import qdrant_service
-    from fastapi.concurrency import run_in_threadpool
-    
-    result = await db.execute(
-        select(Document)
-        .options(selectinload(Document.uploaded_by))
-        .where(Document.id == doc_id)
-        .where(Document.org_id == org_id)
-        .where(Document.deleted_at.is_(None))
-    )
-    document = result.scalar_one_or_none()
-    
-    if not document:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"code": "NOT_FOUND", "message": "Document not found"},
-        )
-    
-    # Step 1: Parse the document
-    try:
-        document.status = DocStatus.PARSING
-        await db.commit()
-        
-        # Download file
-        content = await run_in_threadpool(
-            storage_service.download_file,
-            document.storage_key,
-        )
-        
-        # Parse document
-        parsed = await run_in_threadpool(
-            ParserFactory.parse_document,
-            content,
-            document.mime_type,
-        )
-        
-        # Save pages
-        for page in parsed.pages:
-            db_page = DocumentPage(
-                doc_id=document.id,
-                page_number=page.page_number,
-                raw_text=page.text,
-                page_metadata=page.metadata,
-            )
-            db.add(db_page)
-        
-        document.status = DocStatus.PARSED
-        document.page_count = parsed.page_count
-        document.doc_metadata = {**(document.doc_metadata or {}), **parsed.metadata}
-        await db.commit()
-        
-    except Exception as e:
-        document.status = DocStatus.FAILED
-        document.error_message = f"Parsing failed: {str(e)}"
-        await db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"code": "PARSING_ERROR", "message": str(e)},
-        )
-    
-    # Step 2: Index the document (optional - requires Redis, OpenAI, Qdrant)
-    import logging
-    logger = logging.getLogger(__name__)
-    
-    try:
-        document.status = DocStatus.INDEXING
-        await db.commit()
-        
-        # Create index job
-        job = DocumentIndexJob(
-            doc_id=document.id,
-            org_id=document.org_id,
-            status=IndexStatus.PROCESSING,
-            embedding_model=settings.openai_embedding_model,
-            started_at=datetime.now(timezone.utc).isoformat(),
-        )
-        db.add(job)
-        await db.commit()
-        
-        # Load pages
-        page_result = await db.execute(
-            select(DocumentPage)
-            .where(DocumentPage.doc_id == document.id)
-            .order_by(DocumentPage.page_number)
-        )
-        pages = page_result.scalars().all()
-        
-        if not pages:
-            raise ValueError("No pages found after parsing")
-        
-        # Chunk pages
-        page_data = [(p.page_number, p.raw_text) for p in pages]
-        chunks = chunking_service.chunk_pages(page_data)
-        
-        if not chunks:
-            raise ValueError("No chunks generated from document")
-        
-        # Save chunks to database
-        db_chunks = []
-        for chunk in chunks:
-            db_chunk = DocumentChunk(
-                doc_id=document.id,
-                org_id=document.org_id,
-                page_number=chunk.page_number,
-                chunk_index=chunk.chunk_index,
-                text=chunk.text,
-                text_tokens=chunk.token_count,
-                section_heading=chunk.section_heading,
-                is_table_chunk=chunk.is_table_chunk,
-                chunk_metadata=chunk.metadata,
-                embedding_model=settings.openai_embedding_model,
-            )
-            db.add(db_chunk)
-            db_chunks.append(db_chunk)
-        
-        await db.flush()
-        
-        # Generate embeddings
-        logger.info(f"Generating embeddings for {len(chunks)} chunks...")
-        chunk_texts = [c.text for c in chunks]
-        embeddings = await embeddings_service.embed_texts(chunk_texts)
-        logger.info("Embeddings generated successfully")
-        
-        # Ensure Qdrant collection exists
-        logger.info("Creating Qdrant collection...")
-        await run_in_threadpool(qdrant_service.ensure_collection)
-        
-        # Upsert to Qdrant
-        chunk_ids = [c.id for c in db_chunks]
-        payloads = [
-            {
-                "chunk_id": str(c.id),
-                "org_id": str(document.org_id),
-                "doc_id": str(document.id),
-                "page_number": chunk.page_number,
-                "section_heading": chunk.section_heading,
-                "is_table": chunk.is_table_chunk,
-                "embedding_model": settings.openai_embedding_model,
-                "created_at": datetime.now(timezone.utc).isoformat(),
-            }
-            for c, chunk in zip(db_chunks, chunks)
-        ]
-        
-        logger.info("Upserting vectors to Qdrant...")
-        await run_in_threadpool(
-            qdrant_service.upsert_vectors,
-            chunk_ids,
-            embeddings,
-            payloads,
-        )
-        
-        # Update job and document
-        job.status = IndexStatus.SUCCESS
-        job.chunk_count = len(chunks)
-        job.completed_at = datetime.now(timezone.utc).isoformat()
-        document.status = DocStatus.INDEXED
-        
-        await db.commit()
-        await db.refresh(document)
-        logger.info(f"Document {doc_id} indexed successfully with {len(chunks)} chunks")
-        
-    except Exception as e:
-        logger.error(f"Indexing failed for document {doc_id}: {e}")
-        # Don't fail completely - just mark as parsed (not indexed)
-        document.status = DocStatus.PARSED
-        document.error_message = f"Indexing skipped: {str(e)}"
-        await db.commit()
-        await db.refresh(document)
-    
-    return SuccessResponse(
-        data=DocumentResponse(
-            id=document.id,
-            filename=document.filename,
-            original_filename=document.original_filename,
-            size_bytes=document.size_bytes,
-            page_count=document.page_count,
-            status=document.status,
-            category=document.category,
-            mime_type=document.mime_type,
-            uploaded_by=UploadedByResponse(
-                id=document.uploaded_by.id,
-                name=document.uploaded_by.name,
-                email=document.uploaded_by.email,
-            ) if document.uploaded_by else None,
-            created_at=document.created_at,
-            updated_at=document.updated_at,
-        )
-    )

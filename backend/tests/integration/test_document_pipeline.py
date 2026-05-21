@@ -32,16 +32,17 @@ async def test_full_document_processing_pipeline(
     doc_data = response.json()["data"]
     doc_id = doc_data["id"]
     
-    # Wait for processing (in real scenario, would use Celery)
-    # For integration test, we'll trigger sync processing
+    # Trigger (re)processing via Celery worker. The /reindex endpoint
+    # accepts any non-deleted state, so it works for newly-uploaded
+    # docs too. Status returns 202 (queued) — actual processing
+    # completes asynchronously in the worker.
     response = await client.post(
-        f"/api/v1/organizations/{test_org.id}/documents/{doc_id}/process",
+        f"/api/v1/organizations/{test_org.id}/documents/{doc_id}/reindex",
         headers=auth_headers,
     )
-    
-    assert response.status_code == 200
-    processed_doc = response.json()["data"]
-    assert processed_doc["status"] in [DocStatus.PARSED.value, DocStatus.INDEXED.value]
+
+    assert response.status_code == 202
+    assert response.json()["data"]["status"] == "queued"
     
     # Verify document can be searched
     response = await client.post(
@@ -89,9 +90,9 @@ async def test_rag_pipeline_integration(
     if upload_response.status_code == 201:
         doc_id = upload_response.json()["data"]["id"]
         
-        # Process document
+        # Trigger processing via worker queue
         await client.post(
-            f"/api/v1/organizations/{test_org.id}/documents/{doc_id}/process",
+            f"/api/v1/organizations/{test_org.id}/documents/{doc_id}/reindex",
             headers=auth_headers,
         )
         

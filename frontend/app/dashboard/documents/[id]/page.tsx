@@ -44,15 +44,15 @@ export default function DocumentDetailPage() {
 
     const processMutation = useMutation({
         mutationFn: async () => {
-            const res = await apiClient.post(`/organizations/${currentOrg?.id}/documents/${docId}/process`);
+            const res = await apiClient.post(`/organizations/${currentOrg?.id}/documents/${docId}/reindex`);
             return res.data.data;
         },
         onSuccess: () => {
-            toast.success('Document processed successfully!');
+            toast.success('Document processing queued');
             queryClient.invalidateQueries({ queryKey: ['document', docId] });
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error?.message || 'Failed to process document');
+            toast.error(error.response?.data?.error?.message || 'Failed to queue processing');
         },
     });
 
