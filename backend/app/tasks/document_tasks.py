@@ -11,6 +11,9 @@ from sqlalchemy.orm import sessionmaker
 
 from app.celery_app import celery_app
 from app.core.config import settings
+from app.core.logging import get_logger
+from app.core.resilience import jittered_backoff
+from app.core.tracing import span
 from app.models.document import (
     DocStatus,
     Document,
@@ -31,7 +34,10 @@ from app.services.ingestion import (
 from app.services.parsing import ParserFactory
 from app.services.qdrant import qdrant_service
 from app.services.storage import storage_service
+from app.services.async_io import run_blocking
 from app.services.tenant import assert_storage_key_belongs_to_org
+
+task_log = get_logger("celery")
 
 
 def get_async_session():
@@ -73,11 +79,13 @@ async def _parse_document(doc_id: UUID) -> dict:
         
         try:
             # Download file from S3
-            content = storage_service.download_file(
-                document.storage_key,
-                org_id=document.org_id,
-            )
-            content_hash = hash_bytes(content)
+            with span("ingestion.parse", doc_id=str(doc_id)):
+                content = await run_blocking(
+                    storage_service.download_file,
+                    document.storage_key,
+                    org_id=document.org_id,
+                )
+                content_hash = hash_bytes(content)
             existing_meta = document.doc_metadata or {}
             parse_key = build_idempotency_key(document.id, content_hash, "parse")
 
@@ -98,7 +106,12 @@ async def _parse_document(doc_id: UUID) -> dict:
             await clear_document_pages(db, document.id)
 
             # Parse document
-            parsed = ParserFactory.parse_document(content, document.mime_type)
+            with span("ingestion.parse", doc_id=str(doc_id), phase="extract"):
+                parsed = await run_blocking(
+                    ParserFactory.parse_document,
+                    content,
+                    document.mime_type,
+                )
 
             # Save pages
             for page in parsed.pages:
@@ -221,12 +234,12 @@ async def _index_document(doc_id: UUID, reindex: bool = False) -> dict:
             if not pages:
                 raise ValueError("No pages found for document")
 
-            # Chunk all pages with structural metadata
-            page_data = [
-                (p.page_number, p.raw_text, p.page_metadata or {}) for p in pages
-            ]
-            chunks = chunking_service.chunk_pages(page_data)
-            chunks, dedup_skipped = deduplicate_chunks(chunks)
+            with span("ingestion.chunk", doc_id=str(document.id)):
+                page_data = [
+                    (p.page_number, p.raw_text, p.page_metadata or {}) for p in pages
+                ]
+                chunks = chunking_service.chunk_pages(page_data)
+                chunks, dedup_skipped = deduplicate_chunks(chunks)
 
             if not chunks:
                 raise ValueError("No chunks generated from document")
@@ -251,12 +264,12 @@ async def _index_document(doc_id: UUID, reindex: bool = False) -> dict:
             
             await db.flush()  # Get IDs
             
-            # Generate embeddings
-            chunk_texts = [c.text for c in chunks]
-            embeddings = await embeddings_service.embed_texts(chunk_texts)
+            with span("ingestion.embed", doc_id=str(document.id)):
+                chunk_texts = [c.text for c in chunks]
+                embeddings = await embeddings_service.embed_texts(chunk_texts)
             
             # Ensure Qdrant collection exists
-            qdrant_service.ensure_collection()
+            await qdrant_service.ensure_collection()
             
             # Upsert to Qdrant
             chunk_ids = [c.id for c in db_chunks]
@@ -283,7 +296,7 @@ async def _index_document(doc_id: UUID, reindex: bool = False) -> dict:
                 for c, chunk in zip(db_chunks, chunks)
             ]
 
-            qdrant_service.upsert_vectors(chunk_ids, embeddings, payloads)
+            await qdrant_service.upsert_vectors(chunk_ids, embeddings, payloads)
 
             # Update job and document
             job.status = IndexStatus.SUCCESS
@@ -349,50 +362,59 @@ async def _cleanup_failed():
         return len(documents)
 
 
+def _retry_or_dead_letter(task, exc: Exception, *, task_name: str, doc_id: str) -> None:
+    """Retry with jitter; route to dead-letter queue after max retries."""
+    if task.request.retries >= task.max_retries:
+        record_dead_letter.delay(task_name, doc_id, str(exc))
+        raise exc
+    countdown = int(jittered_backoff(task.request.retries))
+    raise task.retry(exc=exc, countdown=countdown)
+
+
+@celery_app.task(name="app.tasks.document_tasks.record_dead_letter")
+def record_dead_letter(task_name: str, doc_id: str, error: str, idempotency_key: str | None = None):
+    """Persist dead-letter metadata for operator review."""
+    task_log.error(
+        "task_dead_letter",
+        task_name=task_name,
+        doc_id=doc_id,
+        error=error[:500],
+        idempotency_key=idempotency_key,
+    )
+    return {"status": "dead_letter", "task": task_name, "doc_id": doc_id}
+
+
 @celery_app.task(
     bind=True,
-    max_retries=3,
-    retry_backoff=True,
-    retry_backoff_max=600,
-    retry_jitter=True,
+    max_retries=settings.celery_task_max_retries,
+    time_limit=settings.celery_parse_time_limit,
+    soft_time_limit=max(settings.celery_parse_time_limit - 120, 300),
 )
-def parse_document_task(self, doc_id: str):
-    """Parse a document and extract text.
-    
-    Args:
-        doc_id: Document ID as string.
-    """
+def parse_document_task(self, doc_id: str, idempotency_key: str | None = None):
+    """Parse a document and extract text."""
     try:
         result = asyncio.run(_parse_document(UUID(doc_id)))
-        
-        if result["status"] == "success":
-            # Chain to indexing task
-            index_document_task.delay(doc_id)
-        
+        if result["status"] == "success" and not result.get("skipped"):
+            index_document_task.delay(doc_id, idempotency_key=result.get("idempotency_key"))
+        elif result["status"] == "success":
+            index_document_task.delay(doc_id, idempotency_key=idempotency_key)
         return result
     except Exception as exc:
-        self.retry(exc=exc)
+        _retry_or_dead_letter(self, exc, task_name="parse_document", doc_id=doc_id)
 
 
 @celery_app.task(
     bind=True,
-    max_retries=3,
-    retry_backoff=True,
-    retry_backoff_max=600,
-    retry_jitter=True,
+    max_retries=settings.celery_task_max_retries,
+    time_limit=settings.celery_index_time_limit,
+    soft_time_limit=max(settings.celery_index_time_limit - 300, 600),
 )
-def index_document_task(self, doc_id: str, reindex: bool = False):
-    """Index a document for search.
-    
-    Args:
-        doc_id: Document ID as string.
-        reindex: If True, delete existing chunks first.
-    """
+def index_document_task(self, doc_id: str, reindex: bool = False, idempotency_key: str | None = None):
+    """Index a document for search."""
     try:
-        result = asyncio.run(_index_document(UUID(doc_id), reindex))
-        return result
+        return asyncio.run(_index_document(UUID(doc_id), reindex))
     except Exception as exc:
-        self.retry(exc=exc)
+        _retry_or_dead_letter(self, exc, task_name="index_document", doc_id=doc_id)
 
 
 @celery_app.task
@@ -419,7 +441,7 @@ def delete_document_resources_task(doc_id: str, org_id: str, storage_key: str):
         storage_service.delete_file(storage_key, org_id=org_uuid)
         
         # Delete from Qdrant
-        qdrant_service.delete_by_doc_id(UUID(doc_id), org_uuid)
+        qdrant_service.delete_by_doc_id_sync(UUID(doc_id), org_uuid)
         
         return {"status": "success", "message": f"Resources deleted for {doc_id}"}
     except PermissionError as exc:

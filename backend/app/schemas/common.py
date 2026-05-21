@@ -29,6 +29,7 @@ class MetaSchema(BaseSchema):
 
     timestamp: datetime = Field(default_factory=datetime.utcnow)
     request_id: str | None = None
+    trace_id: str | None = None
 
 
 class ErrorDetail(BaseSchema):

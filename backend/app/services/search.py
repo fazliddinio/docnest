@@ -8,13 +8,16 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.tracing import async_span
 from app.models.document import Document, DocumentChunk
 from app.models.logs import SearchMode
 from app.services.embeddings import embeddings_service
+from app.services.monitoring import monitoring_service
 from app.services.qdrant import PayloadFilterParams, qdrant_service
 from app.services.rerank import get_reranker
 from app.services.rrf import reciprocal_rank_fusion
 from app.services.search_filters import SearchFilterParams
+from app.services.semantic_cache import lookup_semantic_cache, store_semantic_cache
 
 
 @dataclass
@@ -100,21 +103,51 @@ class SearchService:
         db: AsyncSession | None = None,
         filters: SearchFilterParams | None = None,
     ) -> list[SearchResultItem]:
-        query_embedding = await embeddings_service.embed_text(query)
+        async with async_span("rag.embed", org_id=str(org_id)):
+            query_embedding = await embeddings_service.embed_text(query)
         payload_filter = self._payload_filters(filters)
         effective_doc_ids = doc_ids or (filters.doc_ids if filters else None)
 
-        results = qdrant_service.search(
-            query_vector=query_embedding,
-            org_id=org_id,
-            limit=limit,
-            doc_ids=effective_doc_ids,
-            score_threshold=settings.search_semantic_score_threshold,
-            payload_filter=payload_filter,
-        )
+        cached_hits = await lookup_semantic_cache(org_id, query_embedding)
+        if cached_hits and db:
+            monitoring_service.record_semantic_cache_hit()
+            chunk_scores = [
+                (
+                    UUID(row["chunk_id"]),
+                    float(row["score"]),
+                    float(row.get("semantic_score", row["score"])),
+                    None,
+                )
+                for row in cached_hits
+            ]
+            return await self._hydrate_chunks(db, org_id, chunk_scores[:limit])
+
+        async with async_span("rag.retrieve", org_id=str(org_id)):
+            results = await qdrant_service.search(
+                query_vector=query_embedding,
+                org_id=org_id,
+                limit=limit,
+                doc_ids=effective_doc_ids,
+                score_threshold=settings.search_semantic_score_threshold,
+                payload_filter=payload_filter,
+            )
 
         if not results or not db:
             return []
+
+        await store_semantic_cache(
+            org_id,
+            query,
+            query_embedding,
+            [
+                {
+                    "chunk_id": str(r.chunk_id),
+                    "score": r.score,
+                    "semantic_score": r.score,
+                }
+                for r in results
+            ],
+        )
 
         chunk_scores = [
             (r.chunk_id, r.score, r.score, None) for r in results
@@ -350,9 +383,20 @@ class SearchService:
             )
 
         if rerank and settings.search_reranker != "none":
-            reranker = get_reranker()
-            output_k = min(limit, settings.search_rerank_output_k)
-            results = await reranker.rerank(query, results, top_k=output_k)
+            async with async_span("rag.rerank", org_id=str(org_id)):
+                reranker = get_reranker()
+                output_k = min(limit, settings.search_rerank_output_k)
+                try:
+                    results = await reranker.rerank(query, results, top_k=output_k)
+                except Exception as exc:
+                    from app.core.degradation import warn_degraded
+
+                    warn_degraded(
+                        "reranker",
+                        "rerank_failed_using_vector_order",
+                        error_type=type(exc).__name__,
+                    )
+                    results = results[:limit]
         else:
             results = results[:limit]
 
