@@ -5,12 +5,14 @@ import os
 import shutil
 from pathlib import Path
 from typing import BinaryIO
+from uuid import UUID
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from app.core.config import settings
+from app.services.tenant import assert_storage_key_belongs_to_org
 
 
 class StorageService:
@@ -67,18 +69,22 @@ class StorageService:
                 
         return storage_key
 
-    def download_file(self, storage_key: str) -> bytes:
+    def download_file(self, storage_key: str, org_id: UUID | None = None) -> bytes:
         """Download a file.
         
         Args:
             storage_key: The object key / file path.
+            org_id: When set, verify the key belongs to this organization.
             
         Returns:
             The file content as bytes.
             
         Raises:
             FileNotFoundError: If the file doesn't exist.
+            PermissionError: If org_id is set and the key is not org-scoped.
         """
+        if org_id is not None:
+            assert_storage_key_belongs_to_org(storage_key, org_id)
         if self.storage_type == "s3":
             try:
                 response = self.client.get_object(
@@ -98,15 +104,21 @@ class StorageService:
             with open(file_path, "rb") as f:
                 return f.read()
 
-    def delete_file(self, storage_key: str) -> bool:
+    def delete_file(self, storage_key: str, org_id: UUID | None = None) -> bool:
         """Delete a file.
         
         Args:
             storage_key: The object key / file path.
+            org_id: When set, verify the key belongs to this organization.
             
         Returns:
             True if deleted successfully.
+            
+        Raises:
+            PermissionError: If org_id is set and the key is not org-scoped.
         """
+        if org_id is not None:
+            assert_storage_key_belongs_to_org(storage_key, org_id)
         if self.storage_type == "s3":
             try:
                 self.client.delete_object(

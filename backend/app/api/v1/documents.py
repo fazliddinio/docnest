@@ -366,7 +366,7 @@ async def delete_document(
     # Trigger cleanup task
     try:
         from app.tasks.document_tasks import delete_document_resources_task
-        delete_document_resources_task.delay(str(doc_id), document.storage_key)
+        delete_document_resources_task.delay(str(doc_id), str(org_id), document.storage_key)
     except Exception as e:
         logger.error("Failed to enqueue cleanup task for doc %s: %s", doc_id, e)
     

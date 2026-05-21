@@ -24,6 +24,7 @@ from app.services.embeddings import embeddings_service
 from app.services.parsing import ParserFactory
 from app.services.qdrant import qdrant_service
 from app.services.storage import storage_service
+from app.services.tenant import assert_storage_key_belongs_to_org
 
 
 def get_async_session():
@@ -53,6 +54,11 @@ async def _parse_document(doc_id: UUID) -> dict:
         
         if not document:
             return {"status": "error", "message": "Document not found"}
+
+        try:
+            assert_storage_key_belongs_to_org(document.storage_key, document.org_id)
+        except PermissionError as e:
+            return {"status": "error", "message": str(e)}
         
         # Update status to parsing
         document.status = DocStatus.PARSING
@@ -60,7 +66,10 @@ async def _parse_document(doc_id: UUID) -> dict:
         
         try:
             # Download file from S3
-            content = storage_service.download_file(document.storage_key)
+            content = storage_service.download_file(
+                document.storage_key,
+                org_id=document.org_id,
+            )
             
             # Parse document
             parsed = ParserFactory.parse_document(content, document.mime_type)
@@ -135,7 +144,7 @@ async def _index_document(doc_id: UUID, reindex: bool = False) -> dict:
             # If reindexing, delete existing chunks
             if reindex:
                 # Delete from Qdrant
-                qdrant_service.delete_by_doc_id(document.id)
+                qdrant_service.delete_by_doc_id(document.id, document.org_id)
                 
                 # Delete from database
                 await db.execute(
@@ -253,7 +262,7 @@ async def _cleanup_failed():
         for doc in documents:
             # Delete from S3
             try:
-                storage_service.delete_file(doc.storage_key)
+                storage_service.delete_file(doc.storage_key, org_id=doc.org_id)
             except Exception:
                 pass
             
@@ -319,20 +328,26 @@ def cleanup_failed_documents():
 
 
 @celery_app.task
-def delete_document_resources_task(doc_id: str, storage_key: str):
+def delete_document_resources_task(doc_id: str, org_id: str, storage_key: str):
     """Delete document resources from S3 and Qdrant.
     
     Args:
         doc_id: Document ID.
+        org_id: Organization ID (tenant scope).
         storage_key: S3 storage key.
     """
     try:
+        org_uuid = UUID(org_id)
+        assert_storage_key_belongs_to_org(storage_key, org_uuid)
+
         # Delete from S3
-        storage_service.delete_file(storage_key)
+        storage_service.delete_file(storage_key, org_id=org_uuid)
         
         # Delete from Qdrant
-        qdrant_service.delete_by_doc_id(UUID(doc_id))
+        qdrant_service.delete_by_doc_id(UUID(doc_id), org_uuid)
         
         return {"status": "success", "message": f"Resources deleted for {doc_id}"}
+    except PermissionError as exc:
+        return {"status": "error", "message": str(exc)}
     except Exception as exc:
         return {"status": "error", "message": str(exc)}
