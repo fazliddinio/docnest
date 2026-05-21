@@ -1,8 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { ChatInterface } from '@/components/search/chat-interface';
+import Link from 'next/link';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -68,27 +67,21 @@ export default function SearchPage() {
                 <div>
                     <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2">
                         <Sparkles className="h-6 w-6 text-blue-400" />
-                        Search & AI Assistant
-                    </h1>
-                    <p className="text-slate-400">Find what you need or ask questions to your documents.</p>
-                </div>
-            </div>
-
-            <Tabs defaultValue="search" className="flex-1 flex flex-col">
-                <TabsList className="grid w-full grid-cols-2 max-w-[400px] bg-slate-900 border border-slate-800">
-                    <TabsTrigger value="search" className="data-[state=active]:bg-slate-800 data-[state=active]:text-white">
-                        <Search className="mr-2 h-4 w-4" />
                         Search
-                    </TabsTrigger>
-                    <TabsTrigger value="ask" className="data-[state=active]:bg-blue-600 data-[state=active]:text-white">
+                    </h1>
+                    <p className="text-slate-400">Find what you need in your documents.</p>
+                </div>
+                <Link href="/dashboard/ask">
+                    <Button variant="outline" className="border-slate-700 bg-slate-900/50 text-slate-200 hover:bg-slate-800">
                         <MessageSquare className="mr-2 h-4 w-4" />
                         Ask AI
-                    </TabsTrigger>
-                </TabsList>
+                    </Button>
+                </Link>
+            </div>
 
-                <TabsContent value="search" className="flex-1 mt-6 space-y-4">
-                    {/* Search Bar */}
-                    <div className="flex gap-3">
+            <div className="flex-1 flex flex-col space-y-4">
+                {/* Search Bar */}
+                <div className="flex gap-3">
                         <div className="relative flex-1">
                             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-slate-500" />
                             <Input
@@ -170,12 +163,7 @@ export default function SearchPage() {
                             </div>
                         )}
                     </div>
-                </TabsContent>
-
-                <TabsContent value="ask" className="flex-1 mt-6 h-full">
-                    <ChatInterface />
-                </TabsContent>
-            </Tabs>
+            </div>
         </div>
     );
 }
