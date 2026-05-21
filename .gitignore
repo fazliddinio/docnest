@@ -9,6 +9,8 @@ node_modules/
 __pycache__/
 *.py[cod]
 .venv/
+venv/
+test_venv/
 
 # Build
 .next/
@@ -25,7 +27,13 @@ dist/
 # Testing
 .pytest_cache/
 .coverage
+coverage.xml
 htmlcov/
+*.tsbuildinfo
+
+# Local dev data (SQLite, uploaded user files)
+*.db
+backend/uploads/
 
 # Logs
 *.log
