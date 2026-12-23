@@ -2,15 +2,16 @@
 
 import enum
 import uuid
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
     Enum,
     ForeignKey,
     Integer,
-    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -18,11 +19,15 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import BaseModel, SoftDeleteMixin, TimestampMixin, UUIDPrimaryKeyMixin
 from app.core.database import Base
+from app.models.base import BaseModel, SoftDeleteMixin, TimestampMixin, UUIDPrimaryKeyMixin
+
+if TYPE_CHECKING:
+    from app.models.organization import Organization
+    from app.models.user import User
 
 
-class DocStatus(str, enum.Enum):
+class DocStatus(enum.StrEnum):
     """Document processing status."""
 
     UPLOADED = "uploaded"
@@ -33,7 +38,7 @@ class DocStatus(str, enum.Enum):
     FAILED = "failed"
 
 
-class DocCategory(str, enum.Enum):
+class DocCategory(enum.StrEnum):
     """Document category types."""
 
     CONTRACT = "contract"
@@ -49,9 +54,7 @@ class Document(BaseModel, SoftDeleteMixin):
     """Document model for uploaded files."""
 
     __tablename__ = "documents"
-    __table_args__ = (
-        CheckConstraint("size_bytes > 0", name="check_size_positive"),
-    )
+    __table_args__ = (CheckConstraint("size_bytes > 0", name="check_size_positive"),)
 
     org_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
@@ -141,9 +144,7 @@ class DocumentPage(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     """Extracted page content from documents."""
 
     __tablename__ = "document_pages"
-    __table_args__ = (
-        UniqueConstraint("doc_id", "page_number", name="uq_doc_page"),
-    )
+    __table_args__ = (UniqueConstraint("doc_id", "page_number", name="uq_doc_page"),)
 
     doc_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
@@ -241,7 +242,7 @@ class DocumentChunk(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         return f"<DocumentChunk doc={self.doc_id} index={self.chunk_index}>"
 
 
-class IndexStatus(str, enum.Enum):
+class IndexStatus(enum.StrEnum):
     """Document indexing job status."""
 
     PENDING = "pending"
@@ -303,5 +304,3 @@ class DocumentIndexJob(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
 
 # Import for type hints
-from app.models.organization import Organization  # noqa: E402, F401
-from app.models.user import User  # noqa: E402, F401

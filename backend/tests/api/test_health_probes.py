@@ -1,4 +1,4 @@
-"""Tests for Kubernetes health probes."""
+"""Tests for the liveness and readiness endpoints."""
 
 import pytest
 from httpx import AsyncClient

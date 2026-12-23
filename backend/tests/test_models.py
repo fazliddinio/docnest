@@ -7,15 +7,13 @@ Tests cover:
 - Soft delete behavior
 """
 
-import pytest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from app.models.user import User, RefreshToken
+from app.models.document import DocCategory, DocStatus, Document
+from app.models.logs import AuditAction, AuditLog, RAGLog, SearchLog, SearchMode
 from app.models.organization import Organization, OrganizationMembership, OrgRole
-from app.models.document import Document, DocumentChunk, DocStatus, DocCategory
-from app.models.logs import SearchLog, RAGLog, AuditLog, AuditAction, SearchMode
-from app.models.subscription import Plan, PlanTier, OrganizationSubscription
+from app.models.user import RefreshToken, User
 
 
 class TestUserModel:
@@ -24,19 +22,19 @@ class TestUserModel:
     async def test_create_user(self, test_db):
         """Test creating a user."""
         from app.core.security import hash_password
-        
+
         user = User(
             id=uuid4(),
             email="model@test.com",
             password_hash=hash_password("password"),
             name="Model Test",
             is_active=True,
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
         )
         test_db.add(user)
         await test_db.commit()
-        
+
         assert user.id is not None
         assert user.email == "model@test.com"
 
@@ -50,12 +48,12 @@ class TestRefreshTokenModel:
             id=uuid4(),
             user_id=test_user.id,
             token_hash="hash",
-            expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
-            created_at=datetime.now(timezone.utc),
+            expires_at=datetime.now(UTC) - timedelta(hours=1),
+            created_at=datetime.now(UTC),
         )
         test_db.add(token)
         await test_db.commit()
-        
+
         assert token.is_expired is True
 
     async def test_token_not_expired(self, test_db, test_user):
@@ -64,12 +62,12 @@ class TestRefreshTokenModel:
             id=uuid4(),
             user_id=test_user.id,
             token_hash="hash",
-            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
-            created_at=datetime.now(timezone.utc),
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+            created_at=datetime.now(UTC),
         )
         test_db.add(token)
         await test_db.commit()
-        
+
         assert token.is_expired is False
 
     async def test_token_is_revoked(self, test_db, test_user):
@@ -78,13 +76,13 @@ class TestRefreshTokenModel:
             id=uuid4(),
             user_id=test_user.id,
             token_hash="hash",
-            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
-            revoked_at=datetime.now(timezone.utc),
-            created_at=datetime.now(timezone.utc),
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+            revoked_at=datetime.now(UTC),
+            created_at=datetime.now(UTC),
         )
         test_db.add(token)
         await test_db.commit()
-        
+
         assert token.is_revoked is True
 
     async def test_token_is_valid(self, test_db, test_user):
@@ -93,12 +91,12 @@ class TestRefreshTokenModel:
             id=uuid4(),
             user_id=test_user.id,
             token_hash="hash",
-            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
-            created_at=datetime.now(timezone.utc),
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+            created_at=datetime.now(UTC),
         )
         test_db.add(token)
         await test_db.commit()
-        
+
         assert token.is_valid is True
 
 
@@ -112,12 +110,12 @@ class TestOrganizationModel:
             name="Test Org",
             slug="test-org",
             created_by_user_id=test_user.id,
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
         )
         test_db.add(org)
         await test_db.commit()
-        
+
         assert org.id is not None
         assert org.slug == "test-org"
 
@@ -128,7 +126,7 @@ class TestOrganizationMembershipModel:
     async def test_is_owner(self, test_db, test_user, test_org):
         """Test is_owner property."""
         from sqlalchemy import select
-        
+
         result = await test_db.execute(
             select(OrganizationMembership).where(
                 OrganizationMembership.user_id == test_user.id,
@@ -136,42 +134,42 @@ class TestOrganizationMembershipModel:
             )
         )
         membership = result.scalar_one()
-        
+
         assert membership.is_owner is True
 
     async def test_is_admin(self, test_db, test_user, test_org, create_user):
         """Test is_admin property."""
         admin = await create_user(email="admin@test.com")
-        
+
         membership = OrganizationMembership(
             id=uuid4(),
             org_id=test_org.id,
             user_id=admin.id,
             role=OrgRole.ADMIN,
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
         )
         test_db.add(membership)
         await test_db.commit()
-        
+
         assert membership.is_admin is True
         assert membership.is_owner is False
 
     async def test_can_edit(self, test_db, test_user, test_org, create_user):
         """Test can_edit property."""
         viewer = await create_user(email="viewer@test.com")
-        
+
         membership = OrganizationMembership(
             id=uuid4(),
             org_id=test_org.id,
             user_id=viewer.id,
             role=OrgRole.VIEWER,
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
         )
         test_db.add(membership)
         await test_db.commit()
-        
+
         assert membership.can_edit is False
 
 
@@ -191,20 +189,20 @@ class TestDocumentModel:
             mime_type="application/pdf",
             size_bytes=1024,
             status=DocStatus.UPLOADED,
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
         )
         test_db.add(doc)
         await test_db.commit()
-        
+
         assert doc.id is not None
         assert doc.status == DocStatus.UPLOADED
 
     async def test_document_soft_delete(self, test_db, test_document):
         """Test soft delete sets deleted_at."""
-        test_document.deleted_at = datetime.now(timezone.utc)
+        test_document.deleted_at = datetime.now(UTC)
         await test_db.commit()
-        
+
         assert test_document.deleted_at is not None
 
 
@@ -259,11 +257,11 @@ class TestLogsModels:
             search_mode=SearchMode.HYBRID,
             result_count=5,
             latency_ms=100,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
         test_db.add(log)
         await test_db.commit()
-        
+
         assert log.id is not None
 
     async def test_rag_log(self, test_db, test_user, test_org):
@@ -280,11 +278,11 @@ class TestLogsModels:
             tokens_in=100,
             tokens_out=50,
             latency_ms=500,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
         test_db.add(log)
         await test_db.commit()
-        
+
         assert log.id is not None
 
     async def test_audit_log(self, test_db, test_user, test_org):
@@ -297,11 +295,11 @@ class TestLogsModels:
             resource_type="document",
             resource_id=uuid4(),
             changes={"filename": "test.pdf"},
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
         test_db.add(log)
         await test_db.commit()
-        
+
         assert log.id is not None
 
 

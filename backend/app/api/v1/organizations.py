@@ -1,6 +1,6 @@
 """Organization management endpoints."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -27,13 +27,12 @@ from app.schemas.organization import (
     MemberInvite,
     MemberResponse,
     OrganizationCreate,
-    OrganizationResponse,
+    OrganizationStats,
     OrganizationWithRole,
     PlanInfo,
     PlanLimits,
     RoleUpdate,
     RoleUpdateResponse,
-    OrganizationStats,
     UsageCosts,
     UsageDetails,
     UsageMetric,
@@ -60,29 +59,25 @@ async def create_organization(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> SuccessResponse[OrganizationWithRole]:
     """Create a new organization.
-    
+
     Current user becomes the owner.
     """
     # Generate or validate slug
     slug = data.slug or slugify(data.name)
-    
+
     # Check slug uniqueness
-    result = await db.execute(
-        select(Organization).where(Organization.slug == slug)
-    )
+    result = await db.execute(select(Organization).where(Organization.slug == slug))
     if result.scalar_one_or_none():
         # Try adding a suffix
         base_slug = slug
         counter = 1
         while True:
             slug = f"{base_slug}-{counter}"
-            result = await db.execute(
-                select(Organization).where(Organization.slug == slug)
-            )
+            result = await db.execute(select(Organization).where(Organization.slug == slug))
             if not result.scalar_one_or_none():
                 break
             counter += 1
-    
+
     # Create organization
     org = Organization(
         name=data.name,
@@ -91,17 +86,17 @@ async def create_organization(
     )
     db.add(org)
     await db.flush()
-    
+
     # Create membership (owner)
     membership = OrganizationMembership(
         org_id=org.id,
         user_id=user.id,
         role=OrgRole.OWNER,
-        invitation_accepted_at=datetime.now(timezone.utc),
+        invitation_accepted_at=datetime.now(UTC),
     )
     db.add(membership)
     await db.commit()
-    
+
     return SuccessResponse(
         data=OrganizationWithRole(
             id=org.id,
@@ -127,38 +122,41 @@ async def list_organizations(
         .where(OrganizationMembership.user_id == user.id)
     )
     memberships = result.scalars().all()
-    
+
     items = []
     for m in memberships:
         if m.organization.deleted_at:
             continue
-        
+
         # Get member and document counts
         member_count_result = await db.execute(
-            select(func.count(OrganizationMembership.id))
-            .where(OrganizationMembership.org_id == m.org_id)
+            select(func.count(OrganizationMembership.id)).where(
+                OrganizationMembership.org_id == m.org_id
+            )
         )
         member_count = member_count_result.scalar() or 0
-        
+
         doc_count_result = await db.execute(
             select(func.count(Document.id))
             .where(Document.org_id == m.org_id)
             .where(Document.deleted_at.is_(None))
         )
         doc_count = doc_count_result.scalar() or 0
-        
-        items.append(OrganizationWithRole(
-            id=m.organization.id,
-            name=m.organization.name,
-            slug=m.organization.slug,
-            settings=m.organization.settings,
-            role=m.role,
-            member_count=member_count,
-            document_count=doc_count,
-            created_at=m.organization.created_at,
-            updated_at=m.organization.updated_at,
-        ))
-    
+
+        items.append(
+            OrganizationWithRole(
+                id=m.organization.id,
+                name=m.organization.name,
+                slug=m.organization.slug,
+                settings=m.organization.settings,
+                role=m.role,
+                member_count=member_count,
+                document_count=doc_count,
+                created_at=m.organization.created_at,
+                updated_at=m.organization.updated_at,
+            )
+        )
+
     return SuccessResponse(
         data=PaginatedResponse(
             items=items,
@@ -186,7 +184,7 @@ async def get_organization_stats(
         .where(Document.deleted_at.is_(None))
     )
     doc_count = doc_count_result.scalar() or 0
-    
+
     # Storage used
     storage_result = await db.execute(
         select(func.sum(Document.size_bytes))
@@ -194,17 +192,17 @@ async def get_organization_stats(
         .where(Document.deleted_at.is_(None))
     )
     storage_used = storage_result.scalar() or 0
-    
+
     # Member count
     member_count_result = await db.execute(
-        select(func.count(OrganizationMembership.id))
-        .where(OrganizationMembership.org_id == org_id)
+        select(func.count(OrganizationMembership.id)).where(OrganizationMembership.org_id == org_id)
     )
     member_count = member_count_result.scalar() or 0
-    
+
     # Recent documents (last 30 days)
     from datetime import timedelta
-    thirty_days_ago = datetime.now(timezone.utc).replace(
+
+    thirty_days_ago = datetime.now(UTC).replace(
         hour=0, minute=0, second=0, microsecond=0
     ) - timedelta(days=30)
     recent_result = await db.execute(
@@ -214,7 +212,7 @@ async def get_organization_stats(
         .where(Document.deleted_at.is_(None))
     )
     recent_count = recent_result.scalar() or 0
-    
+
     return SuccessResponse(
         data=OrganizationStats(
             document_count=doc_count,
@@ -232,25 +230,22 @@ async def get_organization(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> SuccessResponse[OrganizationWithRole]:
     """Get organization details."""
-    result = await db.execute(
-        select(Organization).where(Organization.id == org_id)
-    )
+    result = await db.execute(select(Organization).where(Organization.id == org_id))
     org = result.scalar_one()
-    
+
     # Get counts
     member_count_result = await db.execute(
-        select(func.count(OrganizationMembership.id))
-        .where(OrganizationMembership.org_id == org_id)
+        select(func.count(OrganizationMembership.id)).where(OrganizationMembership.org_id == org_id)
     )
     member_count = member_count_result.scalar() or 0
-    
+
     doc_count_result = await db.execute(
         select(func.count(Document.id))
         .where(Document.org_id == org_id)
         .where(Document.deleted_at.is_(None))
     )
     doc_count = doc_count_result.scalar() or 0
-    
+
     return SuccessResponse(
         data=OrganizationWithRole(
             id=org.id,
@@ -283,7 +278,7 @@ async def list_members(
         .order_by(OrganizationMembership.created_at)
     )
     memberships = result.scalars().all()
-    
+
     items = []
     for m in memberships:
         # Get invited by user name if exists
@@ -293,16 +288,18 @@ async def list_members(
                 select(User.name).where(User.id == m.invited_by_user_id)
             )
             invited_by = inviter_result.scalar()
-        
-        items.append(MemberResponse(
-            user_id=m.user.id,
-            email=m.user.email,
-            name=m.user.name,
-            role=m.role,
-            joined_at=m.invitation_accepted_at or m.created_at,
-            invited_by=invited_by,
-        ))
-    
+
+        items.append(
+            MemberResponse(
+                user_id=m.user.id,
+                email=m.user.email,
+                name=m.user.name,
+                role=m.role,
+                joined_at=m.invitation_accepted_at or m.created_at,
+                invited_by=invited_by,
+            )
+        )
+
     return SuccessResponse(
         data=PaginatedResponse(
             items=items,
@@ -327,17 +324,15 @@ async def invite_member(
 ) -> SuccessResponse[InvitationResponse]:
     """Invite a new member to the organization."""
     # Check if user exists
-    result = await db.execute(
-        select(User).where(User.email == data.email.lower())
-    )
+    result = await db.execute(select(User).where(User.email == data.email.lower()))
     invited_user = result.scalar_one_or_none()
-    
+
     if not invited_user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "NOT_FOUND", "message": "User not found. They must register first."},
         )
-    
+
     # Check if already a member
     result = await db.execute(
         select(OrganizationMembership)
@@ -349,25 +344,25 @@ async def invite_member(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "CONFLICT", "message": "User is already a member"},
         )
-    
+
     # Create membership
     new_membership = OrganizationMembership(
         org_id=org_id,
         user_id=invited_user.id,
         role=data.role,
         invited_by_user_id=user.id,
-        invitation_accepted_at=datetime.now(timezone.utc),  # Auto-accept for now
+        invitation_accepted_at=datetime.now(UTC),  # Auto-accept for now
     )
     db.add(new_membership)
     await db.commit()
-    
+
     return SuccessResponse(
         data=InvitationResponse(
             invitation_id=new_membership.id,
             email=invited_user.email,
             role=data.role,
             invited_by=user.name or user.email,
-            expires_at=datetime.now(timezone.utc),  # Not used for auto-accept
+            expires_at=datetime.now(UTC),  # Not used for auto-accept
         )
     )
 
@@ -391,7 +386,7 @@ async def update_member_role(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"code": "VALIDATION_ERROR", "message": "Cannot change your own role"},
         )
-    
+
     # Find target membership
     result = await db.execute(
         select(OrganizationMembership)
@@ -399,18 +394,18 @@ async def update_member_role(
         .where(OrganizationMembership.user_id == user_id)
     )
     target_membership = result.scalar_one_or_none()
-    
+
     if not target_membership:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "NOT_FOUND", "message": "Member not found"},
         )
-    
+
     # Update role
     target_membership.role = data.role
-    target_membership.updated_at = datetime.now(timezone.utc)
+    target_membership.updated_at = datetime.now(UTC)
     await db.commit()
-    
+
     return SuccessResponse(
         data=RoleUpdateResponse(
             user_id=user_id,
@@ -436,27 +431,27 @@ async def remove_member(
         .where(OrganizationMembership.user_id == user_id)
     )
     target_membership = result.scalar_one_or_none()
-    
+
     if not target_membership:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "NOT_FOUND", "message": "Member not found"},
         )
-    
+
     # Cannot remove owner
     if target_membership.role == OrgRole.OWNER:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"code": "VALIDATION_ERROR", "message": "Cannot remove the owner"},
         )
-    
+
     # Cannot remove self (use leave endpoint instead)
     if user_id == current_user.id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"code": "VALIDATION_ERROR", "message": "Use leave endpoint to remove yourself"},
         )
-    
+
     await db.delete(target_membership)
     await db.commit()
 
@@ -471,14 +466,15 @@ async def get_current_usage(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> SuccessResponse[CurrentUsageResponse]:
     """Get current usage for the organization.
-    
+
     Returns usage metrics for the current billing period,
     including plan limits and API costs.
     """
-    from app.models.subscription import OrganizationSubscription, OrganizationUsage, Plan, PlanTier
-    from app.models.logs import RAGLog
     from dateutil.relativedelta import relativedelta
-    
+
+    from app.models.logs import RAGLog
+    from app.models.subscription import OrganizationSubscription, OrganizationUsage
+
     # Get subscription with plan
     sub_result = await db.execute(
         select(OrganizationSubscription)
@@ -486,7 +482,7 @@ async def get_current_usage(
         .where(OrganizationSubscription.org_id == org_id)
     )
     subscription = sub_result.scalar_one_or_none()
-    
+
     # Default to free tier if no subscription
     if subscription and subscription.plan:
         plan = subscription.plan
@@ -499,12 +495,12 @@ async def get_current_usage(
         max_docs = 10
         max_storage_gb = 1
         max_rag = 10
-    
+
     # Current period (month)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     period_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    period_end = (period_start + relativedelta(months=1))
-    
+    period_end = period_start + relativedelta(months=1)
+
     # Get document count
     doc_count_result = await db.execute(
         select(func.count(Document.id))
@@ -512,7 +508,7 @@ async def get_current_usage(
         .where(Document.deleted_at.is_(None))
     )
     doc_count = doc_count_result.scalar() or 0
-    
+
     # Get storage used
     storage_result = await db.execute(
         select(func.sum(Document.size_bytes))
@@ -520,8 +516,8 @@ async def get_current_usage(
         .where(Document.deleted_at.is_(None))
     )
     storage_bytes = storage_result.scalar() or 0
-    storage_gb = storage_bytes / (1024 ** 3)
-    
+    storage_gb = storage_bytes / (1024**3)
+
     # Get RAG query count for current period
     rag_count_result = await db.execute(
         select(func.count(RAGLog.id))
@@ -529,7 +525,7 @@ async def get_current_usage(
         .where(RAGLog.created_at >= period_start)
     )
     rag_count = rag_count_result.scalar() or 0
-    
+
     # Get usage record for costs
     usage_result = await db.execute(
         select(OrganizationUsage)
@@ -537,14 +533,16 @@ async def get_current_usage(
         .where(OrganizationUsage.period_start >= period_start)
     )
     usage_record = usage_result.scalar_one_or_none()
-    
+
     embedding_tokens = usage_record.embedding_tokens_used if usage_record else 0
     llm_in = usage_record.llm_tokens_in if usage_record else 0
     llm_out = usage_record.llm_tokens_out if usage_record else 0
-    
+
     # Estimate cost (rough calculation)
-    estimated_cost = (embedding_tokens * 0.00013 / 1000) + (llm_in * 0.01 / 1000) + (llm_out * 0.03 / 1000)
-    
+    estimated_cost = (
+        (embedding_tokens * 0.00013 / 1000) + (llm_in * 0.01 / 1000) + (llm_out * 0.03 / 1000)
+    )
+
     return SuccessResponse(
         data=CurrentUsageResponse(
             period=UsagePeriod(start=period_start, end=period_end),
@@ -565,7 +563,9 @@ async def get_current_usage(
                 storage_gb=UsageMetric(
                     current=round(storage_gb, 2),
                     limit=max_storage_gb,
-                    percentage=round((storage_gb / max_storage_gb) * 100, 1) if max_storage_gb > 0 else 0,
+                    percentage=round((storage_gb / max_storage_gb) * 100, 1)
+                    if max_storage_gb > 0
+                    else 0,
                 ),
                 rag_queries=UsageMetric(
                     current=rag_count,

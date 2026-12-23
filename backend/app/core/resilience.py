@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import random
-from collections.abc import Callable
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 from tenacity import (
     RetryCallState,
@@ -15,6 +14,9 @@ from tenacity import (
 )
 
 from app.core.config import settings
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 T = TypeVar("T")
 
@@ -34,6 +36,40 @@ def _before_sleep(retry_state: RetryCallState) -> None:
         attempt=retry_state.attempt_number,
         fn=str(retry_state.fn),
         error_type=type(exc).__name__ if exc else None,
+    )
+
+
+def is_transient(exc: BaseException) -> bool:
+    """True when retrying could help: network trouble, timeouts, rate limits, 5xx."""
+    import httpx
+    import openai
+    from botocore.exceptions import BotoCoreError, ClientError
+    from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
+    from redis.exceptions import ConnectionError as RedisConnectionError
+    from redis.exceptions import TimeoutError as RedisTimeoutError
+    from sqlalchemy.exc import InterfaceError, OperationalError
+
+    if isinstance(exc, FileNotFoundError | PermissionError):
+        return False
+    if isinstance(exc, ClientError):
+        return int(exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0)) >= 500
+    if isinstance(exc, UnexpectedResponse):
+        return (exc.status_code or 0) >= 500 or exc.status_code == 429
+    return isinstance(
+        exc,
+        (
+            *RETRYABLE,
+            httpx.TransportError,
+            openai.APIConnectionError,
+            openai.RateLimitError,
+            openai.InternalServerError,
+            BotoCoreError,
+            ResponseHandlingException,
+            RedisConnectionError,
+            RedisTimeoutError,
+            OperationalError,
+            InterfaceError,
+        ),
     )
 
 
@@ -59,5 +95,5 @@ def with_retry(
 
 def jittered_backoff(attempt: int, *, base: float = 1.0, cap: float = 60.0) -> float:
     """Celery-style backoff seconds with full jitter."""
-    exp = min(cap, base * (2 ** attempt))
+    exp = min(cap, base * (2**attempt))
     return random.uniform(0, exp)

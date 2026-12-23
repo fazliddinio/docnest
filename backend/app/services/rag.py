@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Any
-from uuid import UUID
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from openai import AsyncOpenAI
 from pydantic import ValidationError
 
 from app.core.config import settings
+from app.core.exceptions import ExternalServiceError
 from app.core.logging import get_logger
 from app.core.tracing import async_span, current_trace_id
 from app.schemas.rag_output import RAGGenerationOutput
@@ -32,10 +31,21 @@ from app.services.prompts import (
     rag_model_name,
 )
 from app.services.query_rewrite import query_rewrite_service
-from app.services.search import search_service, SearchResultItem
-from app.services.search_filters import SearchFilterParams
+from app.services.search import SearchResultItem, search_service
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+    from uuid import UUID
+
+    from openai.types.chat import ChatCompletionMessageParam
+
+    from app.services.search_filters import SearchFilterParams
 
 logger = get_logger("rag")
+
+
+# Reported instead of a model name when the answer was produced without calling one.
+NO_MODEL = "no model"
 
 
 @dataclass
@@ -83,7 +93,6 @@ class RAGService:
     def _refusal(
         self,
         *,
-        model: str,
         chunks_retrieved: int,
         rewritten: str,
         question: str,
@@ -93,7 +102,7 @@ class RAGService:
             sources=[],
             chunks_retrieved=chunks_retrieved,
             chunks_used=0,
-            model=model,
+            model=NO_MODEL,
             tokens_in=None,
             tokens_out=None,
             rewritten_query=rewritten if rewritten != question else None,
@@ -115,7 +124,7 @@ class RAGService:
         user_id: UUID | None = None,
     ) -> tuple[RAGGenerationOutput, int, int]:
         system_prompt = build_rag_system_prompt()
-        messages: list[dict[str, str]] = [
+        messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": system_prompt},
             {
                 "role": "user",
@@ -126,23 +135,31 @@ class RAGService:
         tokens_in = 0
         tokens_out = 0
         last_error = "unknown validation failure"
+        llm_succeeded_once = False
+        last_llm_exception: Exception | None = None
 
-        async with async_span("rag.generate", org_id=str(org_id) if org_id else None):
+        async with async_span("rag.cache_lookup", org_id=str(org_id) if org_id else None):
             cached = await get_cached_rag_response(question, context_xml, model)
         if cached:
             monitoring_service.record_rag_cache_hit()
             parsed = RAGGenerationOutput.model_validate(cached)
             return parsed, 0, 0
 
-        for attempt in range(settings.rag_max_generation_retries + 1):
-            response = await self.client.chat.completions.create(
-                model=model,
-                messages=messages,
-                max_tokens=max_tokens,
-                temperature=temperature,
-                response_format={"type": "json_object"},
-                tools=[],
-            )
+        for _attempt in range(settings.rag_max_generation_retries + 1):
+            try:
+                response = await self.client.chat.completions.create(
+                    model=model,
+                    messages=messages,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    response_format={"type": "json_object"},
+                )
+                llm_succeeded_once = True
+            except Exception as exc:
+                last_llm_exception = exc
+                last_error = f"LLM API error: {exc}"
+                logger.warning("RAG LLM call failed: %s", exc)
+                continue
             tokens_in += response.usage.prompt_tokens if response.usage else 0
             tokens_out += response.usage.completion_tokens if response.usage else 0
             message = response.choices[0].message
@@ -163,7 +180,7 @@ class RAGService:
                 messages.append(
                     {
                         "role": "assistant",
-                        "content": raw if (raw := (message.content or "")) else "{}",
+                        "content": message.content or "{}",
                     }
                 )
                 messages.append(
@@ -201,9 +218,7 @@ class RAGService:
                     user_question=question,
                 )
                 if scan.blocked:
-                    logger.warning(
-                        "RAG output blocked by injection filter: %s", scan.flags
-                    )
+                    logger.warning("RAG output blocked by injection filter: %s", scan.flags)
                     if db is not None and org_id is not None:
                         from app.services.audit import audit_service
 
@@ -214,9 +229,7 @@ class RAGService:
                             details={"flags": scan.flags},
                         )
                     last_error = f"output blocked: {', '.join(scan.flags)}"
-                    messages.append(
-                        {"role": "assistant", "content": parsed.model_dump_json()}
-                    )
+                    messages.append({"role": "assistant", "content": parsed.model_dump_json()})
                     messages.append(
                         {
                             "role": "user",
@@ -241,8 +254,15 @@ class RAGService:
 
             last_error = err
             messages.append({"role": "assistant", "content": raw})
-            messages.append(
-                {"role": "user", "content": build_rag_retry_user_message(err)}
+            messages.append({"role": "user", "content": build_rag_retry_user_message(err)})
+
+        # If we never got a successful LLM response, surface a real error instead
+        # of pretending the model refused — these are distinct failure modes for the user.
+        if not llm_succeeded_once:
+            logger.error("RAG LLM call failed on every attempt: %s", last_error)
+            raise ExternalServiceError(
+                "AI service is unavailable. Please try again shortly.",
+                details={"reason": str(last_llm_exception or last_error)[:300]},
             )
 
         logger.warning("RAG generation failed validation after retries: %s", last_error)
@@ -262,7 +282,7 @@ class RAGService:
         org_id: UUID,
         db,
         max_context_chunks: int = 5,
-        max_tokens: int = 500,
+        max_tokens: int = 1200,
         temperature: float = 0.2,
         model: str | None = None,
         doc_ids: list[UUID] | None = None,
@@ -290,7 +310,6 @@ class RAGService:
 
             if not sources or not self._meets_relevance_threshold(sources):
                 result = self._refusal(
-                    model=model,
                     chunks_retrieved=len(sources),
                     rewritten=rewritten,
                     question=question,
@@ -325,15 +344,12 @@ class RAGService:
             context_xml = self.budgeter.build_context_xml(used_sources)
 
             if not settings.openai_api_key:
-                top = used_sources[: min(3, len(used_sources))]
-                parts = [
-                    f"{s.text} {format_citation(s.doc_id, s.chunk_id)}" for s in top
-                ]
+                top = [s for s in used_sources if s.score >= settings.rag_min_relevance_score][:3]
+                parts = [f"{s.text} {format_citation(s.doc_id, s.chunk_id)}" for s in top]
                 answer_text = "\n\n".join(parts)
                 scan = scan_llm_output(answer_text, user_question=question)
                 if scan.blocked:
                     result = self._refusal(
-                        model=model,
                         chunks_retrieved=len(sources),
                         rewritten=rewritten,
                         question=question,
@@ -346,7 +362,7 @@ class RAGService:
                     sources=top,
                     chunks_retrieved=len(sources),
                     chunks_used=len(top),
-                    model=model,
+                    model=NO_MODEL,
                     tokens_in=None,
                     tokens_out=None,
                     rewritten_query=rewritten if rewritten != question else None,
@@ -393,7 +409,7 @@ class RAGService:
         org_id: UUID,
         db,
         max_context_chunks: int = 5,
-        max_tokens: int = 500,
+        max_tokens: int = 1200,
         temperature: float = 0.2,
         model: str | None = None,
         doc_ids: list[UUID] | None = None,
@@ -437,6 +453,8 @@ class RAGService:
                     "doc_id": str(s.doc_id),
                     "filename": s.document_filename,
                     "page_number": s.page_number,
+                    "section_heading": s.section_heading,
+                    "snippet": s.text[:200],
                     "score": s.score,
                 }
                 for s in result.sources
@@ -444,6 +462,7 @@ class RAGService:
             "model": result.model,
             "tokens_in": result.tokens_in,
             "tokens_out": result.tokens_out,
+            "trace_id": result.trace_id,
         }
 
 

@@ -4,27 +4,65 @@ This module provides shared fixtures for all tests following best practices:
 - Isolated test database per test function
 - Authenticated client fixtures
 - Factory fixtures for creating test data
-- Mocked external services
+- No external services: Redis and Qdrant are in-memory, Celery uses the memory broker,
+  and pytest-socket (see pyproject.toml) fails any test that opens a network connection
 """
 
-import asyncio
-from datetime import datetime, timezone
-from typing import AsyncGenerator
+import os
+import tempfile
+
+# Settings are read when the app is imported. Real environment variables beat .env, so
+# these values also stop a developer's own .env (and API keys) from leaking into tests.
+os.environ.update(
+    {
+        "ENVIRONMENT": "development",
+        "DATABASE_URL": "sqlite+aiosqlite:///:memory:",
+        "REDIS_URL": "redis://localhost:6379/0",
+        "OPENAI_API_KEY": "",
+        "OPENAI_EMBEDDING_API_KEY": "",
+        "COHERE_API_KEY": "",
+        "EMBEDDING_PROVIDER": "local",
+        "SEARCH_RERANKER": "lexical",
+        "STORAGE_TYPE": "local",
+        "STORAGE_LOCAL_PATH": tempfile.mkdtemp(prefix="docnest-tests-"),
+        "OTEL_CONSOLE_EXPORT": "false",
+    }
+)
+
+from collections.abc import AsyncGenerator
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
+import app.core.redis as redis_module
+import fakeredis
 import pytest
-from httpx import AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
-
+from app.celery_app import celery_app
 from app.core.database import Base, get_db
-from app.core.security import create_access_token, hash_password, decode_token
+from app.core.security import create_access_token, hash_password
 from app.main import app
 from app.models.document import DocCategory, DocStatus, Document
 from app.models.organization import Organization, OrganizationMembership, OrgRole
 from app.models.user import User
+from app.services.qdrant import qdrant_service
+from httpx import ASGITransport, AsyncClient
+from qdrant_client import AsyncQdrantClient
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+celery_app.conf.update(broker_url="memory://", result_backend="cache+memory://")
+
+# -----------------------------------------------------------------------------
+# In-memory infrastructure
+# -----------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def in_memory_services(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fresh Redis and Qdrant for every test, so counters and vectors never carry over."""
+    monkeypatch.setattr(redis_module, "_pool", fakeredis.FakeAsyncRedis().connection_pool)
+    monkeypatch.setattr(qdrant_service, "_async_client", AsyncQdrantClient(location=":memory:"))
 
 
 # -----------------------------------------------------------------------------
@@ -42,25 +80,23 @@ async def test_engine():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    
+
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-    
+
     yield engine
-    
+
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
-    
+
     await engine.dispose()
 
 
 @pytest.fixture(scope="function")
 async def test_db(test_engine) -> AsyncGenerator[AsyncSession, None]:
     """Create test database session."""
-    async_session = sessionmaker(
-        test_engine, class_=AsyncSession, expire_on_commit=False
-    )
-    
+    async_session = sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
+
     async with async_session() as session:
         yield session
 
@@ -68,21 +104,22 @@ async def test_db(test_engine) -> AsyncGenerator[AsyncSession, None]:
 @pytest.fixture(scope="function")
 async def client(test_db: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
     """Create test client with overridden database."""
-    
+
     async def override_get_db():
         yield test_db
-    
+
     app.dependency_overrides[get_db] = override_get_db
-    
-    async with AsyncClient(app=app, base_url="http://test") as ac:
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         yield ac
-    
+
     app.dependency_overrides.clear()
 
 
 # -----------------------------------------------------------------------------
 # User & Auth Fixtures
 # -----------------------------------------------------------------------------
+
 
 @pytest.fixture
 def user_password() -> str:
@@ -111,8 +148,8 @@ async def test_user(test_db: AsyncSession, user_password: str) -> User:
         name="Test User",
         is_active=True,
         email_verified=True,
-        created_at=datetime.now(timezone.utc),
-        updated_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
     )
     test_db.add(user)
     await test_db.commit()
@@ -128,21 +165,21 @@ async def test_org(test_db: AsyncSession, test_user: User) -> Organization:
         name="Test Organization",
         slug="test-organization",
         created_by_user_id=test_user.id,
-        created_at=datetime.now(timezone.utc),
-        updated_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
     )
     test_db.add(org)
     await test_db.flush()
-    
+
     # Create owner membership
     membership = OrganizationMembership(
         id=uuid4(),
         org_id=org.id,
         user_id=test_user.id,
         role=OrgRole.OWNER,
-        invitation_accepted_at=datetime.now(timezone.utc),
-        created_at=datetime.now(timezone.utc),
-        updated_at=datetime.now(timezone.utc),
+        invitation_accepted_at=datetime.now(UTC),
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
     )
     test_db.add(membership)
     await test_db.commit()
@@ -173,6 +210,7 @@ async def auth_client(
 # Document Fixtures
 # -----------------------------------------------------------------------------
 
+
 @pytest.fixture
 async def test_document(
     test_db: AsyncSession,
@@ -193,8 +231,8 @@ async def test_document(
         status=DocStatus.INDEXED,
         category=DocCategory.REPORT,
         page_count=5,
-        created_at=datetime.now(timezone.utc),
-        updated_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
     )
     test_db.add(doc)
     await test_db.commit()
@@ -212,6 +250,7 @@ def sample_pdf_content() -> bytes:
 # Service Mocks
 # -----------------------------------------------------------------------------
 
+
 @pytest.fixture
 def mock_storage_service():
     """Mock storage service for tests."""
@@ -227,27 +266,30 @@ def mock_storage_service():
 def mock_embeddings_service():
     """Mock embeddings service for tests."""
     # Patch where it's used (search.py imports it at module level)
-    with patch("app.services.search.embeddings_service") as mock1:
-        with patch("app.services.embeddings.embeddings_service") as mock2:
-            for mock in [mock1, mock2]:
-                mock.embed_text = AsyncMock(return_value=[0.1] * 1536)
-                mock.embed_texts = AsyncMock(return_value=[[0.1] * 1536])
-            yield mock1
+    with (
+        patch("app.services.search.embeddings_service") as mock1,
+        patch("app.services.embeddings.embeddings_service") as mock2,
+    ):
+        for mock in [mock1, mock2]:
+            mock.embed_text = AsyncMock(return_value=[0.1] * 1536)
+            mock.embed_texts = AsyncMock(return_value=[[0.1] * 1536])
+        yield mock1
 
 
 @pytest.fixture
 def mock_qdrant_service():
     """Mock Qdrant service for tests."""
     # Patch where it's used (search.py imports it at module level)
-    with patch("app.services.search.qdrant_service") as mock1:
-        with patch("app.services.qdrant.qdrant_service") as mock2:
-            for mock in [mock1, mock2]:
-                # Qdrant methods are synchronous
-                mock.ensure_collection = MagicMock()
-                mock.upsert_vectors = MagicMock()
-                mock.search = MagicMock(return_value=[])
-                mock.delete_by_doc_id = MagicMock()
-            yield mock1
+    with (
+        patch("app.services.search.qdrant_service") as mock1,
+        patch("app.services.qdrant.qdrant_service") as mock2,
+    ):
+        for mock in [mock1, mock2]:
+            mock.ensure_collection = AsyncMock()
+            mock.upsert_vectors = AsyncMock()
+            mock.search = AsyncMock(return_value=[])
+            mock.delete_by_doc_id = AsyncMock()
+        yield mock1
 
 
 @pytest.fixture
@@ -269,9 +311,11 @@ def mock_openai():
 # Factory Fixtures
 # -----------------------------------------------------------------------------
 
+
 @pytest.fixture
 def create_user(test_db: AsyncSession, user_password: str):
     """Factory fixture to create users on demand."""
+
     async def _create_user(
         email: str = None,
         name: str = "Test User",
@@ -284,20 +328,21 @@ def create_user(test_db: AsyncSession, user_password: str):
             name=name,
             is_active=is_active,
             email_verified=True,
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
         )
         test_db.add(user)
         await test_db.commit()
         await test_db.refresh(user)
         return user
-    
+
     return _create_user
 
 
 @pytest.fixture
 def create_org(test_db: AsyncSession):
     """Factory fixture to create organizations on demand."""
+
     async def _create_org(
         name: str = None,
         owner: User = None,
@@ -308,33 +353,34 @@ def create_org(test_db: AsyncSession):
             name=name or f"Org-{org_id.hex[:8]}",
             slug=f"org-{org_id.hex[:8]}".lower(),
             created_by_user_id=owner.id if owner else None,
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
         )
         test_db.add(org)
-        
+
         if owner:
             membership = OrganizationMembership(
                 id=uuid4(),
                 org_id=org.id,
                 user_id=owner.id,
                 role=OrgRole.OWNER,
-                invitation_accepted_at=datetime.now(timezone.utc),
-                created_at=datetime.now(timezone.utc),
-                updated_at=datetime.now(timezone.utc),
+                invitation_accepted_at=datetime.now(UTC),
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
             )
             test_db.add(membership)
-        
+
         await test_db.commit()
         await test_db.refresh(org)
         return org
-    
+
     return _create_org
 
 
 @pytest.fixture
 def create_document(test_db: AsyncSession):
     """Factory fixture to create documents on demand."""
+
     async def _create_document(
         org: Organization,
         user: User,
@@ -353,12 +399,12 @@ def create_document(test_db: AsyncSession):
             size_bytes=1024,
             status=status,
             page_count=1,
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
         )
         test_db.add(doc)
         await test_db.commit()
         await test_db.refresh(doc)
         return doc
-    
+
     return _create_document

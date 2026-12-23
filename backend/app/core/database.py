@@ -20,22 +20,22 @@ class Base(DeclarativeBase):
     pass
 
 
-# Create async engine - use SQLite for dev if asyncpg unavailable
 db_url = settings.database_url
-if db_url.startswith("postgresql"):
-    try:
-        import asyncpg  # noqa
-    except ImportError:
-        import logging
-        logging.warning("asyncpg not found, falling back to SQLite")
-        # Fall back to SQLite for development
-        db_url = "sqlite+aiosqlite:///./docnest.db"
 
 engine = create_async_engine(
     db_url,
     echo=settings.debug,
     pool_pre_ping=True,
-    **({"pool_size": settings.database_pool_size, "max_overflow": settings.database_max_overflow} if not db_url.startswith("sqlite") else {"connect_args": {"check_same_thread": False}})
+    **(
+        {
+            "pool_size": settings.database_pool_size,
+            "max_overflow": settings.database_max_overflow,
+            "pool_timeout": settings.database_pool_timeout_seconds,
+            "pool_recycle": settings.database_pool_recycle_seconds,
+        }
+        if not db_url.startswith("sqlite")
+        else {"connect_args": {"check_same_thread": False}}
+    ),
 )
 
 # Create async session factory
@@ -50,7 +50,7 @@ async_session_maker = async_sessionmaker(
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
     """Get async database session.
-    
+
     Yields:
         AsyncSession: Database session for the request.
     """

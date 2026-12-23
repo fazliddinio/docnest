@@ -3,9 +3,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { CreditCard, FileText, Database, MessageSquare, Zap, ArrowUpRight } from 'lucide-react';
+import { Skeleton } from '@/components/ui/skeleton';
+import { PageHeader } from '@/components/ui/page-header';
+import { CreditCard, FileText, Database, MessageSquare } from 'lucide-react';
 import { useAuthStore } from '@/lib/store';
 import apiClient from '@/lib/api-client';
 
@@ -41,21 +41,7 @@ interface CurrentUsage {
     };
 }
 
-const PLAN_FEATURES = {
-    free: ['10 Documents', '1 GB Storage', '10 RAG Queries/month', 'Community Support'],
-    starter: ['100 Documents', '10 GB Storage', '100 RAG Queries/month', 'Email Support'],
-    professional: ['1,000 Documents', '100 GB Storage', '1,000 RAG Queries/month', 'Priority Support'],
-    enterprise: ['Unlimited Documents', '1 TB Storage', 'Unlimited Queries', '24/7 Support'],
-};
-
-const PLAN_PRICES = {
-    free: 0,
-    starter: 29,
-    professional: 99,
-    enterprise: 299,
-};
-
-export default function BillingPage() {
+export default function UsagePage() {
     const { currentOrg } = useAuthStore();
     const orgId = currentOrg?.id;
 
@@ -63,7 +49,7 @@ export default function BillingPage() {
         queryKey: ['usage', orgId],
         queryFn: async () => {
             if (!orgId) return null;
-            const response = await apiClient.get(`/api/v1/organizations/${orgId}/usage/current`);
+            const response = await apiClient.get(`/organizations/${orgId}/usage/current`);
             return response.data.data as CurrentUsage;
         },
         enabled: !!orgId,
@@ -73,7 +59,7 @@ export default function BillingPage() {
         return new Date(dateStr).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     };
 
-    const getProgressColor = (percentage: number) => {
+    const getIndicatorColor = (percentage: number) => {
         if (percentage >= 90) return 'bg-red-500';
         if (percentage >= 70) return 'bg-yellow-500';
         return 'bg-emerald-500';
@@ -81,11 +67,12 @@ export default function BillingPage() {
 
     if (isLoading) {
         return (
-            <div className="p-8 animate-pulse space-y-6">
-                <div className="h-8 w-48 bg-white/10 rounded" />
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="space-y-6">
+                <Skeleton className="h-8 w-48 bg-white/10" />
+                <Skeleton className="h-36 w-full rounded-xl bg-white/5" />
+                <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
                     {[1, 2, 3].map((i) => (
-                        <div key={i} className="h-32 bg-white/5 rounded-xl" />
+                        <Skeleton key={i} className="h-32 rounded-xl bg-white/5" />
                     ))}
                 </div>
             </div>
@@ -104,116 +91,94 @@ export default function BillingPage() {
     };
 
     const planName = usage.plan.name.charAt(0).toUpperCase() + usage.plan.name.slice(1);
-    const planPrice = PLAN_PRICES[usage.plan.name as keyof typeof PLAN_PRICES] || 0;
-    const features = PLAN_FEATURES[usage.plan.name as keyof typeof PLAN_FEATURES] || PLAN_FEATURES.free;
 
     return (
-        <div className="p-8 space-y-8">
-            {/* Header */}
-            <div>
-                <h1 className="text-3xl font-bold text-white">Usage & Billing</h1>
-                <p className="text-white/60 mt-1">
-                    Billing period: {formatDate(usage.period.start)} - {formatDate(usage.period.end)}
-                </p>
-            </div>
+        <div className="space-y-8">
+            <PageHeader
+                icon={<CreditCard className="h-6 w-6" />}
+                title="Usage"
+                description={`Period: ${formatDate(usage.period.start)} – ${formatDate(usage.period.end)}`}
+            />
 
-            {/* Current Plan Card */}
-            <Card className="bg-gradient-to-br from-purple-500/20 to-indigo-500/20 border-purple-500/30">
-                <CardHeader className="flex flex-row items-center justify-between">
-                    <div>
-                        <CardTitle className="text-white flex items-center gap-2">
-                            <CreditCard className="w-5 h-5" />
-                            Current Plan: {planName}
-                        </CardTitle>
-                        <CardDescription className="text-white/60">
-                            {planPrice === 0 ? 'Free Forever' : `$${planPrice}/month`}
-                        </CardDescription>
-                    </div>
-                    <Badge variant="outline" className="border-purple-400 text-purple-400">
-                        Active
-                    </Badge>
+            <Card className="border-blue-500/30 bg-gradient-to-br from-blue-500/15 to-cyan-500/15">
+                <CardHeader>
+                    <CardTitle className="text-white">{planName} plan</CardTitle>
+                    <CardDescription className="text-white/60">
+                        Plans are for display only: nothing is charged and the limits are not enforced.
+                    </CardDescription>
                 </CardHeader>
-                <CardContent>
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-                        {features.map((feature, i) => (
-                            <div key={i} className="flex items-center gap-2 text-white/80">
-                                <Zap className="w-4 h-4 text-purple-400" />
-                                <span className="text-sm">{feature}</span>
-                            </div>
-                        ))}
-                    </div>
-                    {usage.plan.name !== 'enterprise' && (
-                        <Button className="bg-purple-600 hover:bg-purple-700">
-                            Upgrade Plan <ArrowUpRight className="w-4 h-4 ml-1" />
-                        </Button>
-                    )}
-                </CardContent>
             </Card>
 
             {/* Usage Metrics */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
                 {/* Documents */}
-                <Card className="bg-white/5 border-white/10">
+                <Card className="border-white/10 bg-white/5">
                     <CardHeader className="pb-2">
-                        <CardTitle className="text-white text-lg flex items-center gap-2">
-                            <FileText className="w-5 h-5 text-blue-400" />
+                        <CardTitle className="flex items-center gap-2 text-lg text-white">
+                            <FileText className="h-5 w-5 text-blue-400" />
                             Documents
                         </CardTitle>
                     </CardHeader>
                     <CardContent>
-                        <div className="flex justify-between text-sm mb-2">
+                        <div className="mb-2 flex justify-between text-sm">
                             <span className="text-white/60">
                                 {usage.usage.documents.current} / {usage.usage.documents.limit}
                             </span>
-                            <span className="text-white/60">{usage.usage.documents.percentage.toFixed(0)}%</span>
+                            <span className="text-white/60">
+                                {usage.usage.documents.percentage.toFixed(0)}%
+                            </span>
                         </div>
                         <Progress
                             value={usage.usage.documents.percentage}
-                            className={`h-2 ${getProgressColor(usage.usage.documents.percentage)}`}
+                            indicatorClassName={getIndicatorColor(usage.usage.documents.percentage)}
                         />
                     </CardContent>
                 </Card>
 
                 {/* Storage */}
-                <Card className="bg-white/5 border-white/10">
+                <Card className="border-white/10 bg-white/5">
                     <CardHeader className="pb-2">
-                        <CardTitle className="text-white text-lg flex items-center gap-2">
-                            <Database className="w-5 h-5 text-green-400" />
+                        <CardTitle className="flex items-center gap-2 text-lg text-white">
+                            <Database className="h-5 w-5 text-green-400" />
                             Storage
                         </CardTitle>
                     </CardHeader>
                     <CardContent>
-                        <div className="flex justify-between text-sm mb-2">
+                        <div className="mb-2 flex justify-between text-sm">
                             <span className="text-white/60">
                                 {usage.usage.storage_gb.current.toFixed(2)} GB / {usage.usage.storage_gb.limit} GB
                             </span>
-                            <span className="text-white/60">{usage.usage.storage_gb.percentage.toFixed(0)}%</span>
+                            <span className="text-white/60">
+                                {usage.usage.storage_gb.percentage.toFixed(0)}%
+                            </span>
                         </div>
                         <Progress
                             value={usage.usage.storage_gb.percentage}
-                            className={`h-2 ${getProgressColor(usage.usage.storage_gb.percentage)}`}
+                            indicatorClassName={getIndicatorColor(usage.usage.storage_gb.percentage)}
                         />
                     </CardContent>
                 </Card>
 
                 {/* RAG Queries */}
-                <Card className="bg-white/5 border-white/10">
+                <Card className="border-white/10 bg-white/5">
                     <CardHeader className="pb-2">
-                        <CardTitle className="text-white text-lg flex items-center gap-2">
-                            <MessageSquare className="w-5 h-5 text-orange-400" />
+                        <CardTitle className="flex items-center gap-2 text-lg text-white">
+                            <MessageSquare className="h-5 w-5 text-orange-400" />
                             RAG Queries
                         </CardTitle>
                     </CardHeader>
                     <CardContent>
-                        <div className="flex justify-between text-sm mb-2">
+                        <div className="mb-2 flex justify-between text-sm">
                             <span className="text-white/60">
                                 {usage.usage.rag_queries.current} / {usage.usage.rag_queries.limit}
                             </span>
-                            <span className="text-white/60">{usage.usage.rag_queries.percentage.toFixed(0)}%</span>
+                            <span className="text-white/60">
+                                {usage.usage.rag_queries.percentage.toFixed(0)}%
+                            </span>
                         </div>
                         <Progress
                             value={usage.usage.rag_queries.percentage}
-                            className={`h-2 ${getProgressColor(usage.usage.rag_queries.percentage)}`}
+                            indicatorClassName={getIndicatorColor(usage.usage.rag_queries.percentage)}
                         />
                     </CardContent>
                 </Card>
@@ -224,7 +189,7 @@ export default function BillingPage() {
                 <CardHeader>
                     <CardTitle className="text-white">API Usage & Costs</CardTitle>
                     <CardDescription className="text-white/60">
-                        Estimated costs for the current billing period
+                        Estimated costs for the current period
                     </CardDescription>
                 </CardHeader>
                 <CardContent>

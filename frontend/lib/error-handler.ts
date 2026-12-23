@@ -24,6 +24,18 @@ export class ErrorHandler {
       };
     }
 
+    // RFC 7807 problem details, the format the API returns
+    if (error?.response?.data?.detail) {
+      const problem = error.response.data;
+      const retryAfter = Number(error.response.headers?.['retry-after']);
+      return {
+        code: problem.code || 'API_ERROR',
+        message: problem.detail,
+        details: problem.errors,
+        retry_after: retryAfter || undefined,
+      };
+    }
+
     if (error?.response?.data?.message) {
       return {
         code: 'API_ERROR',

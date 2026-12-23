@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime
-from uuid import UUID
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from datetime import datetime
+    from uuid import UUID
+
+    from app.models.document import DocCategory
 
 
 @dataclass
@@ -12,12 +17,16 @@ class SearchFilterParams:
     """Normalized metadata filters for retrieval pushdown."""
 
     doc_ids: list[UUID] | None = None
-    categories: list[str] | None = None
+    categories: list[DocCategory] | None = None
     date_range_start: datetime | None = None
     date_range_end: datetime | None = None
     uploaded_by_user_ids: list[UUID] | None = None
     tags: list[str] | None = None
     mime_types: list[str] | None = None
+
+    def is_active(self) -> bool:
+        """True when any filter narrows the search."""
+        return any(vars(self).values())
 
     @classmethod
     def from_schema(cls, filters) -> SearchFilterParams:

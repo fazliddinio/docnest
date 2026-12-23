@@ -1,15 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-    output: 'standalone',
     reactStrictMode: true,
-    async rewrites() {
-        return [
-            {
-                source: '/api/:path*',
-                destination: `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1'}/:path*`,
-            },
-        ];
-    },
+    // API traffic goes through Next.js Route Handlers (/api/proxy, /api/auth/*).
+    // Do NOT add a blanket /api rewrite to the FastAPI backend — it breaks the BFF
+    // by forwarding /api/proxy/... to /api/v1/proxy/... (404 on the backend).
 };
 
 module.exports = nextConfig;

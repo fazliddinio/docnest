@@ -1,6 +1,6 @@
-"""Entry point: `python -m evals`."""
+"""Entry point: `python -m evals` or `make eval`."""
 
-from evals.cli import main
+from evals.run_eval import main
 
 if __name__ == "__main__":
     raise SystemExit(main())

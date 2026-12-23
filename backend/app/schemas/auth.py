@@ -26,7 +26,7 @@ class UserCreate(UserBase):
     def validate_password_strength(cls, v: str) -> str:
         """Validate password meets security requirements."""
         errors = []
-        
+
         if not any(c.isupper() for c in v):
             errors.append("uppercase letter")
         if not any(c.islower() for c in v):
@@ -35,10 +35,10 @@ class UserCreate(UserBase):
             errors.append("number")
         if not re.search(r"[!@#$%^&*()_+\-=\[\]{}|;':\",./<>?]", v):
             errors.append("special character")
-        
+
         if errors:
             raise ValueError(f"Password must contain: {', '.join(errors)}")
-        
+
         return v
 
 

@@ -1,8 +1,8 @@
 """Unit tests for lexical reranker."""
 
-import pytest
 from uuid import uuid4
 
+import pytest
 from app.services.rerank import LexicalReranker
 from app.services.search import SearchResultItem
 

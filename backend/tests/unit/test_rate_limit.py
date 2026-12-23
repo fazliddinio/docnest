@@ -1,28 +1,26 @@
 """Unit tests for rate limiting service."""
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
-from fastapi import HTTPException, status
 
-from app.services.rate_limit import RateLimiter, check_rate_limit, RATE_LIMITS
+import pytest
+from app.services.rate_limit import RATE_LIMITS, RateLimiter, check_rate_limit
+from fastapi import HTTPException, status
 
 
 @pytest.mark.asyncio
 async def test_rate_limiter_allows_requests():
     """Test rate limiter allows requests within limit."""
     limiter = RateLimiter()
-    
-    with patch("app.services.rate_limit.redis") as mock_redis:
-        mock_client = AsyncMock()
-        mock_redis.from_url.return_value = mock_client
-        
-        # Mock pipeline execution
-        mock_pipe = AsyncMock()
+
+    with patch("app.services.rate_limit.get_redis_client") as mock_get:
+        mock_client = MagicMock()
+        mock_get.return_value = mock_client
+        mock_pipe = MagicMock()
         mock_client.pipeline.return_value = mock_pipe
-        mock_pipe.execute = AsyncMock(return_value=[None, 5, None, None])  # count=5
-        
+        mock_pipe.execute = AsyncMock(return_value=[None, 5, None, None])
+
         result = await limiter.check("test-key", max_requests=10, window_seconds=60)
-        
+
         assert result.allowed is True
         assert result.remaining >= 0
 
@@ -31,17 +29,16 @@ async def test_rate_limiter_allows_requests():
 async def test_rate_limiter_blocks_exceeding_requests():
     """Test rate limiter blocks requests exceeding limit."""
     limiter = RateLimiter()
-    
-    with patch("app.services.rate_limit.redis") as mock_redis:
-        mock_client = AsyncMock()
-        mock_redis.from_url.return_value = mock_client
-        
-        mock_pipe = AsyncMock()
+
+    with patch("app.services.rate_limit.get_redis_client") as mock_get:
+        mock_client = MagicMock()
+        mock_get.return_value = mock_client
+        mock_pipe = MagicMock()
         mock_client.pipeline.return_value = mock_pipe
-        mock_pipe.execute = AsyncMock(return_value=[None, 15, None, None])  # count=15
-        
+        mock_pipe.execute = AsyncMock(return_value=[None, 15, None, None])
+
         result = await limiter.check("test-key", max_requests=10, window_seconds=60)
-        
+
         assert result.allowed is False
 
 
@@ -49,14 +46,16 @@ async def test_rate_limiter_blocks_exceeding_requests():
 async def test_check_rate_limit_allows():
     """Test check_rate_limit allows within limit."""
     with patch("app.services.rate_limit.rate_limiter") as mock_limiter:
-        mock_limiter.check = AsyncMock(return_value=MagicMock(
-            allowed=True,
-            remaining=5,
-            reset_at=1000.0,
-        ))
-        
+        mock_limiter.check = AsyncMock(
+            return_value=MagicMock(
+                allowed=True,
+                remaining=5,
+                reset_at=1000.0,
+            )
+        )
+
         result = await check_rate_limit("test-key", "api_global", "free")
-        
+
         assert result.allowed is True
 
 
@@ -64,15 +63,17 @@ async def test_check_rate_limit_allows():
 async def test_check_rate_limit_raises_on_exceed():
     """Test check_rate_limit raises exception when exceeded."""
     with patch("app.services.rate_limit.rate_limiter") as mock_limiter:
-        mock_limiter.check = AsyncMock(return_value=MagicMock(
-            allowed=False,
-            remaining=0,
-            reset_at=1000.0,
-        ))
-        
+        mock_limiter.check = AsyncMock(
+            return_value=MagicMock(
+                allowed=False,
+                remaining=0,
+                reset_at=1000.0,
+            )
+        )
+
         with pytest.raises(HTTPException) as exc_info:
             await check_rate_limit("test-key", "api_global", "free")
-        
+
         assert exc_info.value.status_code == status.HTTP_429_TOO_MANY_REQUESTS
 
 
@@ -84,4 +85,3 @@ def test_rate_limits_configuration():
     assert "search" in RATE_LIMITS["free"]
     assert "rag" in RATE_LIMITS["free"]
     assert "upload" in RATE_LIMITS["free"]
-

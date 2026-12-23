@@ -3,23 +3,28 @@
 import enum
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
-    Boolean,
+    JSON,
     DateTime,
     Enum,
     ForeignKey,
     String,
     UniqueConstraint,
     Uuid,
-    JSON,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import BaseModel, SoftDeleteMixin
 
+if TYPE_CHECKING:
+    from app.models.document import Document
+    from app.models.subscription import OrganizationSubscription
+    from app.models.user import User
 
-class OrgRole(str, enum.Enum):
+
+class OrgRole(enum.StrEnum):
     """Organization membership roles."""
 
     OWNER = "owner"
@@ -80,9 +85,7 @@ class OrganizationMembership(BaseModel):
     """Organization membership model linking users to organizations."""
 
     __tablename__ = "organization_memberships"
-    __table_args__ = (
-        UniqueConstraint("org_id", "user_id", name="uq_org_user"),
-    )
+    __table_args__ = (UniqueConstraint("org_id", "user_id", name="uq_org_user"),)
 
     org_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
@@ -142,6 +145,3 @@ class OrganizationMembership(BaseModel):
 
 
 # Import for type hints
-from app.models.document import Document  # noqa: E402, F401
-from app.models.subscription import OrganizationSubscription  # noqa: E402, F401
-from app.models.user import User  # noqa: E402, F401

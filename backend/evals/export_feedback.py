@@ -5,15 +5,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-
 from app.core.config import settings
 from app.models.logs import RAGLog
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 
 async def fetch_low_rated(
@@ -33,7 +32,7 @@ async def fetch_low_rated(
 
 
 def to_golden_entries(logs: list[RAGLog]) -> list[dict]:
-    entries = []
+    entries: list[dict] = []
     for log in logs:
         entries.append(
             {
@@ -57,7 +56,7 @@ async def run_export(output: Path, max_score: int, limit: int) -> int:
     await engine.dispose()
 
     payload = {
-        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "exported_at": datetime.now(UTC).isoformat(),
         "count": len(logs),
         "questions": to_golden_entries(logs),
     }
@@ -77,7 +76,9 @@ def main() -> None:
         type=Path,
         default=Path("evals/feedback_export.yaml"),
     )
-    parser.add_argument("--max-score", type=int, default=0, help="Include scores <= this (0 = down only)")
+    parser.add_argument(
+        "--max-score", type=int, default=0, help="Include scores <= this (0 = down only)"
+    )
     parser.add_argument("--limit", type=int, default=100)
     args = parser.parse_args()
     count = asyncio.run(run_export(args.output, args.max_score, args.limit))

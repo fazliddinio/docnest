@@ -1,10 +1,10 @@
 """Organization schemas."""
 
+import re
 from datetime import datetime
 from uuid import UUID
 
 from pydantic import Field, field_validator
-import re
 
 from app.models.organization import OrgRole
 from app.schemas.common import BaseSchema, TimestampSchema
@@ -36,7 +36,7 @@ class OrganizationUpdate(BaseSchema):
 
 class OrganizationStats(BaseSchema):
     """Organization statistics."""
-    
+
     document_count: int
     storage_used_bytes: int
     member_count: int
@@ -120,7 +120,7 @@ class RoleUpdateResponse(BaseSchema):
 
 class UsageMetric(BaseSchema):
     """Individual usage metric."""
-    
+
     current: int | float
     limit: int | float
     percentage: float
@@ -128,7 +128,7 @@ class UsageMetric(BaseSchema):
 
 class UsageCosts(BaseSchema):
     """API usage costs."""
-    
+
     embedding_tokens: int
     llm_tokens_in: int
     llm_tokens_out: int
@@ -137,7 +137,7 @@ class UsageCosts(BaseSchema):
 
 class PlanLimits(BaseSchema):
     """Plan limits."""
-    
+
     max_documents: int
     max_storage_gb: int
     max_rag_queries_per_month: int
@@ -145,21 +145,21 @@ class PlanLimits(BaseSchema):
 
 class PlanInfo(BaseSchema):
     """Plan information."""
-    
+
     name: str
     limits: PlanLimits
 
 
 class UsagePeriod(BaseSchema):
     """Usage period dates."""
-    
+
     start: datetime
     end: datetime
 
 
 class UsageDetails(BaseSchema):
     """Detailed usage metrics."""
-    
+
     documents: UsageMetric
     storage_gb: UsageMetric
     rag_queries: UsageMetric
@@ -167,9 +167,8 @@ class UsageDetails(BaseSchema):
 
 class CurrentUsageResponse(BaseSchema):
     """Current usage response per spec."""
-    
+
     period: UsagePeriod
     plan: PlanInfo
     usage: UsageDetails
     costs: UsageCosts
-

@@ -2,11 +2,13 @@
 
 import logging
 import uuid as uuid_module
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -14,14 +16,12 @@ from sqlalchemy.orm import selectinload
 from app.api.deps import CurrentUser, OrgAdmin, OrgMember, OrgViewer
 from app.core.config import settings
 from app.core.database import get_db
-from app.models.document import DocCategory, DocStatus, Document, DocumentIndexJob
-from app.models.user import User
-from app.schemas.common import PaginatedResponse, PaginationParams, SuccessResponse
+from app.models.document import DocCategory, DocStatus, Document, DocumentIndexJob, DocumentPage
+from app.schemas.common import PaginatedResponse, SuccessResponse
 from app.schemas.document import (
     ContentPreview,
     DeleteResponse,
     DocumentDetail,
-    DocumentFilters,
     DocumentListItem,
     DocumentResponse,
     ProcessingEvent,
@@ -47,7 +47,7 @@ async def upload_document(
     category: DocCategory | None = Form(None),
 ) -> SuccessResponse[DocumentResponse]:
     """Upload a new document.
-    
+
     Supports PDF, DOCX, PPTX, XLSX, and TXT files.
     The document will be parsed and indexed asynchronously.
     """
@@ -60,11 +60,11 @@ async def upload_document(
                 "message": f"File type {file.content_type} not allowed",
             },
         )
-    
+
     # Read file content
     content = await file.read()
     file_size = len(content)
-    
+
     # Validate file size
     if file_size > settings.max_file_size_bytes:
         raise HTTPException(
@@ -74,19 +74,18 @@ async def upload_document(
                 "message": f"File size {file_size} exceeds limit of {settings.max_file_size_mb}MB",
             },
         )
-    
+
     # Generate storage key
     doc_id = uuid_module.uuid4()
     original_filename = file.filename or "document"
-    safe_filename = "".join(
-        c for c in original_filename if c.isalnum() or c in "._-"
-    )[:200]
+    safe_filename = "".join(c for c in original_filename if c.isalnum() or c in "._-")[:200]
     storage_key = f"{org_id}/{doc_id}/{safe_filename}"
-    
+
     # Upload to S3 (run in threadpool to avoid blocking event loop)
     from fastapi.concurrency import run_in_threadpool
+
     from app.services.storage import storage_service
-    
+
     try:
         await run_in_threadpool(
             storage_service.upload_file,
@@ -95,14 +94,15 @@ async def upload_document(
             content_type=file.content_type or "application/octet-stream",
         )
     except Exception as e:
+        logger.exception("Upload to storage failed for doc %s", doc_id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
                 "code": "STORAGE_ERROR",
-                "message": f"Failed to upload file to storage: {str(e)}",
+                "message": "Failed to upload file to storage",
             },
-        )
-    
+        ) from e
+
     # Create document record
     document = Document(
         id=doc_id,
@@ -120,9 +120,10 @@ async def upload_document(
     db.add(document)
     await db.commit()
     await db.refresh(document)
-    
+
     # Log audit event
     from app.services.audit import audit_service
+
     await audit_service.log_document_uploaded(
         db=db,
         doc_id=document.id,
@@ -131,15 +132,16 @@ async def upload_document(
         filename=original_filename,
     )
     await db.commit()
-    
+
     # Enqueue parsing task
     try:
         from app.tasks.document_tasks import parse_document_task
+
         parse_document_task.delay(str(doc_id))
     except Exception as e:
         # Log error but don't fail request (user can reprocess later)
         logger.error("Failed to enqueue parse task for doc %s: %s", doc_id, e)
-    
+
     return SuccessResponse(
         data=DocumentResponse(
             id=document.id,
@@ -169,8 +171,8 @@ async def list_documents(
     org_id: UUID,
     membership: OrgViewer,
     db: Annotated[AsyncSession, Depends(get_db)],
-    page: int = 1,
-    page_size: int = 20,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     status_filter: DocStatus | None = None,
     category: DocCategory | None = None,
     search: str | None = None,
@@ -183,14 +185,14 @@ async def list_documents(
         .where(Document.org_id == org_id)
         .where(Document.deleted_at.is_(None))
     )
-    
+
     if status_filter:
         query = query.where(Document.status == status_filter)
     if category:
         query = query.where(Document.category == category)
     if search:
         query = query.where(Document.filename.ilike(f"%{search}%"))
-    
+
     # Get total count
     count_query = (
         select(func.count(Document.id))
@@ -203,17 +205,17 @@ async def list_documents(
         count_query = count_query.where(Document.category == category)
     if search:
         count_query = count_query.where(Document.filename.ilike(f"%{search}%"))
-    
+
     total_result = await db.execute(count_query)
     total = total_result.scalar() or 0
-    
+
     # Apply pagination
     offset = (page - 1) * page_size
     query = query.order_by(Document.created_at.desc()).offset(offset).limit(page_size)
-    
+
     result = await db.execute(query)
     documents = result.scalars().all()
-    
+
     items = []
     for doc in documents:
         # Get indexed_at from latest successful index job
@@ -225,22 +227,26 @@ async def list_documents(
             .limit(1)
         )
         indexed_at = job_result.scalar()
-        
-        items.append(DocumentListItem(
-            id=doc.id,
-            filename=doc.filename,
-            size_bytes=doc.size_bytes,
-            page_count=doc.page_count,
-            status=doc.status,
-            category=doc.category,
-            uploaded_by=UploadedByResponse(
-                id=doc.uploaded_by.id,
-                name=doc.uploaded_by.name,
-            ) if doc.uploaded_by else None,
-            created_at=doc.created_at,
-            indexed_at=datetime.fromisoformat(indexed_at) if indexed_at else None,
-        ))
-    
+
+        items.append(
+            DocumentListItem(
+                id=doc.id,
+                filename=doc.filename,
+                size_bytes=doc.size_bytes,
+                page_count=doc.page_count,
+                status=doc.status,
+                category=doc.category,
+                uploaded_by=UploadedByResponse(
+                    id=doc.uploaded_by.id,
+                    name=doc.uploaded_by.name,
+                )
+                if doc.uploaded_by
+                else None,
+                created_at=doc.created_at,
+                indexed_at=datetime.fromisoformat(indexed_at) if indexed_at else None,
+            )
+        )
+
     return SuccessResponse(
         data=PaginatedResponse(
             items=items,
@@ -248,6 +254,65 @@ async def list_documents(
             page=page,
             page_size=page_size,
         )
+    )
+
+
+@router.get(
+    "/organizations/{org_id}/documents/{doc_id}/download",
+)
+async def download_document(
+    org_id: UUID,
+    doc_id: UUID,
+    membership: OrgViewer,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    """Return the original document bytes."""
+    result = await db.execute(
+        select(Document)
+        .where(Document.id == doc_id)
+        .where(Document.org_id == org_id)
+        .where(Document.deleted_at.is_(None))
+    )
+    document = result.scalar_one_or_none()
+    if not document:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "NOT_FOUND", "message": "Document not found"},
+        )
+
+    from app.services.async_io import run_blocking
+    from app.services.storage import storage_service
+
+    try:
+        content = await run_blocking(
+            storage_service.download_file,
+            document.storage_key,
+            org_id=document.org_id,
+        )
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "NOT_FOUND", "message": "File no longer in storage"},
+        ) from None
+    except Exception as exc:
+        logger.error("Failed to download document %s: %s", doc_id, exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"code": "STORAGE_ERROR", "message": "Could not retrieve document"},
+        ) from exc
+
+    # filename= must be plain ASCII; filename*= carries the real name (RFC 6266)
+    name = document.original_filename or document.filename
+    ascii_name = "".join(c for c in name if c.isascii() and (c.isalnum() or c in " ._-")).strip()
+    return Response(
+        content,
+        media_type=document.mime_type or "application/octet-stream",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{ascii_name or "document"}"; '
+                f"filename*=UTF-8''{quote(name, safe='')}"
+            ),
+        },
     )
 
 
@@ -272,13 +337,13 @@ async def get_document(
         .where(Document.deleted_at.is_(None))
     )
     document = result.scalar_one_or_none()
-    
+
     if not document:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "NOT_FOUND", "message": "Document not found"},
         )
-    
+
     # Build processing timeline
     timeline = [
         ProcessingEvent(
@@ -286,20 +351,24 @@ async def get_document(
             timestamp=document.created_at,
         )
     ]
-    
+
     for job in sorted(document.index_jobs, key=lambda j: j.created_at):
         if job.started_at:
-            timeline.append(ProcessingEvent(
-                status="indexing",
-                timestamp=datetime.fromisoformat(job.started_at),
-            ))
+            timeline.append(
+                ProcessingEvent(
+                    status="indexing",
+                    timestamp=datetime.fromisoformat(job.started_at),
+                )
+            )
         if job.completed_at and job.status.value == "success":
-            timeline.append(ProcessingEvent(
-                status="indexed",
-                timestamp=datetime.fromisoformat(job.completed_at),
-                chunk_count=job.chunk_count,
-            ))
-    
+            timeline.append(
+                ProcessingEvent(
+                    status="indexed",
+                    timestamp=datetime.fromisoformat(job.completed_at),
+                    chunk_count=job.chunk_count,
+                )
+            )
+
     # Get content preview from first page
     content_preview = None
     if document.pages:
@@ -308,7 +377,7 @@ async def get_document(
             first_page_text=first_page.raw_text[:500] if first_page.raw_text else None,
             page_count=document.page_count or len(document.pages),
         )
-    
+
     return SuccessResponse(
         data=DocumentDetail(
             id=document.id,
@@ -325,7 +394,9 @@ async def get_document(
                 id=document.uploaded_by.id,
                 name=document.uploaded_by.name,
                 email=document.uploaded_by.email,
-            ) if document.uploaded_by else None,
+            )
+            if document.uploaded_by
+            else None,
             processing_timeline=timeline,
             content_preview=content_preview,
             created_at=document.created_at,
@@ -352,24 +423,25 @@ async def delete_document(
         .where(Document.deleted_at.is_(None))
     )
     document = result.scalar_one_or_none()
-    
+
     if not document:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "NOT_FOUND", "message": "Document not found"},
         )
-    
+
     # Soft delete
-    document.deleted_at = datetime.now(timezone.utc)
+    document.deleted_at = datetime.now(UTC)
     await db.commit()
-    
+
     # Trigger cleanup task
     try:
         from app.tasks.document_tasks import delete_document_resources_task
+
         delete_document_resources_task.delay(str(doc_id), str(org_id), document.storage_key)
     except Exception as e:
         logger.error("Failed to enqueue cleanup task for doc %s: %s", doc_id, e)
-    
+
     return SuccessResponse(
         data=DeleteResponse(
             id=document.id,
@@ -397,13 +469,13 @@ async def reindex_document(
         .where(Document.deleted_at.is_(None))
     )
     document = result.scalar_one_or_none()
-    
+
     if not document:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "NOT_FOUND", "message": "Document not found"},
         )
-    
+
     # Allow re-triggering processing from any settled state. Useful for
     # documents stuck in `uploaded` (Celery was down at upload time) or
     # `failed` (transient error), as well as the original `parsed` /
@@ -417,7 +489,7 @@ async def reindex_document(
             doc_id,
             document.status.value,
         )
-    
+
     # Create new index job
     job = DocumentIndexJob(
         doc_id=document.id,
@@ -425,14 +497,22 @@ async def reindex_document(
     )
     db.add(job)
     await db.commit()
-    
+
     # Trigger reindex task
     try:
-        from app.tasks.document_tasks import index_document_task
-        index_document_task.delay(str(doc_id), reindex=True)
+        from app.tasks.document_tasks import index_document_task, parse_document_task
+
+        has_pages = await db.scalar(
+            select(DocumentPage.id).where(DocumentPage.doc_id == doc_id).limit(1)
+        )
+        if has_pages:
+            index_document_task.delay(str(doc_id), reindex=True)
+        else:
+            # Never parsed (for example the worker was down during upload): start over
+            parse_document_task.delay(str(doc_id))
     except Exception as e:
         logger.error("Failed to enqueue reindex task for doc %s: %s", doc_id, e)
-    
+
     return SuccessResponse(
         data=ReindexResponse(
             job_id=job.id,
@@ -440,4 +520,3 @@ async def reindex_document(
             message="Document reindexing has been queued",
         )
     )
-

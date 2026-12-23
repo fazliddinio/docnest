@@ -26,6 +26,8 @@ dist/
 
 # Testing
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 .coverage
 coverage.xml
 htmlcov/
@@ -34,6 +36,10 @@ htmlcov/
 # Local dev data (SQLite, uploaded user files)
 *.db
 backend/uploads/
+
+# Eval runs (only the published baseline is tracked)
+backend/evals/results/*
+!backend/evals/results/offline_baseline/
 
 # Logs
 *.log
@@ -46,4 +52,3 @@ Thumbs.db
 postgres_data/
 redis_data/
 qdrant_data/
-minio_data/

@@ -1,11 +1,11 @@
 """Critical: semantic search must not hydrate foreign-org chunks."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from app.services.qdrant import VectorSearchResult
 from app.services.search import search_service
+
 from tests.unit.tenant_isolation_helpers import make_tenant_test_db, seed_two_orgs_with_chunks
 
 
@@ -22,7 +22,7 @@ async def test_semantic_search_excludes_foreign_org_chunks():
     with patch("app.services.search.embeddings_service") as mock_embed:
         mock_embed.embed_text = AsyncMock(return_value=[0.1] * 8)
         with patch("app.services.search.qdrant_service") as mock_qdrant:
-            mock_qdrant.search = MagicMock(return_value=fake_hits)
+            mock_qdrant.search = AsyncMock(return_value=fake_hits)
             async with factory() as db:
                 results = await search_service.semantic_search(
                     query="secret",

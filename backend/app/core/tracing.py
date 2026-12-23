@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from typing import Any, AsyncIterator, Iterator
+from typing import TYPE_CHECKING, Any
 
 from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
@@ -14,6 +14,9 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExport
 from opentelemetry.trace import Span, Status, StatusCode
 
 from app.core.config import settings
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Iterator
 
 _trace_id: ContextVar[str | None] = ContextVar("trace_id", default=None)
 _tracer: trace.Tracer | None = None
@@ -37,6 +40,17 @@ def get_tracer() -> trace.Tracer:
     if _tracer is None:
         init_tracing()
     return trace.get_tracer("docnest")
+
+
+def parse_trace_id(value: str | None) -> str | None:
+    """Normalise a client-supplied trace ID to 32 hex digits; None if it is not one.
+
+    Browsers send a UUID with dashes (36 characters), which does not fit `rag_logs.trace_id`.
+    """
+    try:
+        return uuid.UUID(value).hex if value else None
+    except ValueError:
+        return None
 
 
 def new_trace_id() -> str:

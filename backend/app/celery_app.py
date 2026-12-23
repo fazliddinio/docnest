@@ -3,6 +3,7 @@
 from celery import Celery
 from kombu import Exchange, Queue
 
+import app.models  # noqa: F401 — register SQLAlchemy mappers before tasks run
 from app.core.config import settings
 
 celery_app = Celery(

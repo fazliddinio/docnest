@@ -5,11 +5,17 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from typing import Any
 
 from openai import AsyncOpenAI
 
 from app.core.config import settings
+from app.services.prompts import (
+    build_query_rewrite_system_prompt,
+    build_query_rewrite_user_message,
+    format_conversation_xml,
+    query_rewrite_model_name,
+    sanitize_xml_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -23,16 +29,6 @@ def _cache_key(question: str, history: list[dict[str, str]]) -> str:
         ensure_ascii=False,
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-def _format_history(history: list[dict[str, str]]) -> str:
-    lines = []
-    for msg in history[-6:]:
-        role = msg.get("role", "user")
-        content = msg.get("content", "").strip()
-        if content:
-            lines.append(f"{role.capitalize()}: {content}")
-    return "\n".join(lines)
 
 
 class QueryRewriteService:
@@ -58,29 +54,32 @@ class QueryRewriteService:
             return _REWRITE_CACHE[key]
 
         if not settings.openai_api_key:
-            # Offline / dev fallback: concatenate last user turn
-            prior = " ".join(
-                m["content"]
-                for m in history
-                if m.get("role") == "user"
-            )
-            rewritten = f"{prior} {question}".strip()
+            prior = " ".join(m["content"] for m in history if m.get("role") == "user")
+            rewritten = sanitize_xml_text(f"{prior} {question}".strip(), 200)
         else:
-            prompt = (
-                "Rewrite the follow-up question into a standalone search query "
-                "that preserves all necessary context from the conversation. "
-                "Return ONLY the rewritten query, no explanation.\n\n"
-                f"Conversation:\n{_format_history(history)}\n\n"
-                f"Follow-up question: {question}\n\n"
-                "Standalone query:"
-            )
+            history_xml = format_conversation_xml(history)
             response = await self.client.chat.completions.create(
-                model=settings.query_rewrite_model,
-                messages=[{"role": "user", "content": prompt}],
+                model=query_rewrite_model_name(),
+                messages=[
+                    {
+                        "role": "system",
+                        "content": build_query_rewrite_system_prompt(),
+                    },
+                    {
+                        "role": "user",
+                        "content": build_query_rewrite_user_message(
+                            history_xml,
+                            question,
+                        ),
+                    },
+                ],
                 max_tokens=120,
                 temperature=0.0,
             )
-            rewritten = (response.choices[0].message.content or question).strip()
+            rewritten = sanitize_xml_text(
+                (response.choices[0].message.content or question).strip(),
+                200,
+            )
 
         if settings.query_rewrite_cache_enabled:
             _REWRITE_CACHE[key] = rewritten

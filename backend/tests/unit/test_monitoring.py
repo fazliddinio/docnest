@@ -1,9 +1,8 @@
 """Unit tests for monitoring service."""
 
-import pytest
-from unittest.mock import patch, MagicMock
 from uuid import uuid4
 
+import pytest
 from app.services.monitoring import MonitoringService, get_metrics
 
 
@@ -65,4 +64,3 @@ def test_get_metrics():
     metrics = get_metrics()
     assert isinstance(metrics, bytes)
     assert len(metrics) > 0
-

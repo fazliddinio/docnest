@@ -1,72 +1,96 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
+import { captureTraceIdFromResponse, getOrCreateTraceId } from '@/lib/observability';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api/v1';
+export const CSRF_COOKIE = 'docnest_csrf';
+
+function getCsrfToken(): string | null {
+    if (typeof document === 'undefined') {
+        return null;
+    }
+    const match = document.cookie.match(new RegExp(`(?:^|; )${CSRF_COOKIE}=([^;]*)`));
+    return match ? decodeURIComponent(match[1]) : null;
+}
 
 export const apiClient = axios.create({
-    baseURL: API_URL,
-    headers: {
-        'Content-Type': 'application/json',
-    },
+    baseURL: '/api/proxy',
+    withCredentials: true,
 });
 
-// Request interceptor to add auth token
 apiClient.interceptors.request.use(
     (config: InternalAxiosRequestConfig) => {
-        if (typeof window !== 'undefined') {
-            const token = localStorage.getItem('access_token');
-            if (token) {
-                config.headers.Authorization = `Bearer ${token}`;
+        config.headers['X-Trace-ID'] = getOrCreateTraceId();
+
+        // Let the browser set multipart boundaries; do not force application/json.
+        if (config.data instanceof FormData) {
+            delete config.headers['Content-Type'];
+        } else if (!config.headers['Content-Type']) {
+            config.headers['Content-Type'] = 'application/json';
+        }
+
+        const method = config.method?.toLowerCase();
+        if (method && ['post', 'put', 'patch', 'delete'].includes(method)) {
+            const csrf = getCsrfToken();
+            if (csrf) {
+                config.headers['X-CSRF-Token'] = csrf;
             }
         }
         return config;
     },
-    (error) => Promise.reject(error)
+    (error) => Promise.reject(error),
 );
 
-// Single in-flight refresh promise shared across concurrent 401s, so
-// N parallel failing requests trigger one /auth/refresh call rather
-// than N (which would mint N access tokens, where only the last wins
-// and the others end up orphaned but valid until expiry).
-let refreshInFlight: Promise<string | null> | null = null;
+let refreshInFlight: Promise<boolean> | null = null;
 
-function refreshAccessToken(): Promise<string | null> {
+async function refreshSession(): Promise<boolean> {
     if (refreshInFlight) {
         return refreshInFlight;
     }
-    const refreshToken = typeof window !== 'undefined'
-        ? localStorage.getItem('refresh_token')
-        : null;
 
-    if (!refreshToken) {
-        refreshInFlight = Promise.resolve(null);
-    } else {
-        refreshInFlight = axios
-            .post(`${API_URL}/auth/refresh`, { refresh_token: refreshToken })
-            .then((response) => {
-                const { access_token } = response.data.data;
-                localStorage.setItem('access_token', access_token);
-                return access_token as string;
-            })
-            .catch(() => {
-                localStorage.removeItem('access_token');
-                localStorage.removeItem('refresh_token');
-                return null;
-            });
-    }
+    refreshInFlight = fetch('/api/auth/refresh', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+            'X-CSRF-Token': getCsrfToken() ?? '',
+            'X-Trace-ID': getOrCreateTraceId(),
+        },
+    })
+        .then((response) => response.ok)
+        .catch(() => false)
+        .finally(() => {
+            refreshInFlight = null;
+        });
 
-    // Clear the gate as soon as the promise settles so the next 401
-    // batch can refresh again (e.g., when a new refresh token has
-    // been minted by login).
-    refreshInFlight.finally(() => {
-        refreshInFlight = null;
-    });
     return refreshInFlight;
 }
 
-// Response interceptor to handle token refresh
+/** Extract a human-readable message from API errors (RFC 7807, legacy, or plain Error). */
+export function getApiErrorMessage(error: unknown, fallback = 'Request failed'): string {
+    if (axios.isAxiosError(error) && error.response?.data) {
+        const data = error.response.data as {
+            detail?: string;
+            title?: string;
+            code?: string;
+            error?: { message?: string };
+        };
+        const fromBody = data.detail || data.error?.message || data.title;
+        if (fromBody) return fromBody;
+    }
+    if (error instanceof Error && error.message) {
+        return error.message;
+    }
+    return fallback;
+}
+
 apiClient.interceptors.response.use(
-    (response) => response,
+    (response) => {
+        captureTraceIdFromResponse(response as unknown as Response);
+        return response;
+    },
     async (error: AxiosError) => {
+        if (error.response) {
+            captureTraceIdFromResponse(error.response as unknown as Response);
+        }
+
         const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
 
         if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
@@ -76,18 +100,17 @@ apiClient.interceptors.response.use(
                 return Promise.reject(error);
             }
 
-            const newToken = await refreshAccessToken();
-            if (newToken) {
-                originalRequest.headers.Authorization = `Bearer ${newToken}`;
+            const refreshed = await refreshSession();
+            if (refreshed) {
+                originalRequest.headers['X-CSRF-Token'] = getCsrfToken() ?? '';
                 return apiClient(originalRequest);
             }
 
-            // Refresh failed or no refresh token — kick to login
             window.location.href = '/login';
         }
 
         return Promise.reject(error);
-    }
+    },
 );
 
 export default apiClient;

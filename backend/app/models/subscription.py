@@ -3,8 +3,10 @@
 import enum
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     DateTime,
@@ -14,15 +16,17 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     Uuid,
-    JSON,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import BaseModel, TimestampMixin, UUIDPrimaryKeyMixin
 from app.core.database import Base
+from app.models.base import BaseModel, TimestampMixin, UUIDPrimaryKeyMixin
+
+if TYPE_CHECKING:
+    from app.models.organization import Organization
 
 
-class PlanTier(str, enum.Enum):
+class PlanTier(enum.StrEnum):
     """Subscription plan tiers."""
 
     FREE = "free"
@@ -82,7 +86,7 @@ class Plan(BaseModel):
         return f"<Plan {self.name}>"
 
 
-class SubscriptionStatus(str, enum.Enum):
+class SubscriptionStatus(enum.StrEnum):
     """Subscription status types."""
 
     TRIALING = "trialing"
@@ -158,9 +162,7 @@ class OrganizationUsage(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     """Organization usage tracking per billing period."""
 
     __tablename__ = "organization_usage"
-    __table_args__ = (
-        UniqueConstraint("org_id", "period_start", name="uq_org_period"),
-    )
+    __table_args__ = (UniqueConstraint("org_id", "period_start", name="uq_org_period"),)
 
     org_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
@@ -217,4 +219,3 @@ class OrganizationUsage(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
 
 # Import for type hints
-from app.models.organization import Organization  # noqa: E402, F401

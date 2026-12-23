@@ -1,18 +1,19 @@
 """Document processing Celery tasks."""
 
-import asyncio
-from datetime import datetime, timedelta, timezone
+import contextlib
+from datetime import UTC, datetime, timedelta
+from functools import lru_cache
+from typing import Any, NoReturn
 from uuid import UUID
 
-from celery import shared_task
-from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.celery_app import celery_app
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.core.resilience import jittered_backoff
+from app.core.resilience import is_transient, jittered_backoff
 from app.core.tracing import span
 from app.models.document import (
     DocStatus,
@@ -22,7 +23,8 @@ from app.models.document import (
     DocumentPage,
     IndexStatus,
 )
-from app.services.chunking import chunking_service
+from app.services.async_io import run_blocking, run_in_worker_loop
+from app.services.chunking import PageInput, chunking_service
 from app.services.embeddings import embeddings_service
 from app.services.ingestion import (
     build_idempotency_key,
@@ -34,37 +36,34 @@ from app.services.ingestion import (
 from app.services.parsing import ParserFactory
 from app.services.qdrant import qdrant_service
 from app.services.storage import storage_service
-from app.services.async_io import run_blocking
 from app.services.tenant import assert_storage_key_belongs_to_org
 
 task_log = get_logger("celery")
 
 
-def get_async_session():
-    """Create an async session for Celery tasks."""
-    engine = create_async_engine(settings.database_url)
-    async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
-    return async_session
+@lru_cache(maxsize=1)
+def get_async_session() -> async_sessionmaker[AsyncSession]:
+    """Session factory for Celery tasks, one engine per worker process."""
+    engine = create_async_engine(settings.database_url, poolclass=NullPool)
+    return async_sessionmaker(engine, expire_on_commit=False)
 
 
-async def _parse_document(doc_id: UUID) -> dict:
+async def _parse_document(doc_id: UUID) -> dict[str, Any]:
     """Parse document content (async implementation).
-    
+
     Args:
         doc_id: Document ID to parse.
-        
+
     Returns:
         Result dict with status and page count.
     """
     async_session = get_async_session()
-    
+
     async with async_session() as db:
         # Load document
-        result = await db.execute(
-            select(Document).where(Document.id == doc_id)
-        )
+        result = await db.execute(select(Document).where(Document.id == doc_id))
         document = result.scalar_one_or_none()
-        
+
         if not document:
             return {"status": "error", "message": "Document not found"}
 
@@ -72,11 +71,12 @@ async def _parse_document(doc_id: UUID) -> dict:
             assert_storage_key_belongs_to_org(document.storage_key, document.org_id)
         except PermissionError as e:
             return {"status": "error", "message": str(e)}
-        
-        # Update status to parsing
+
+        # Remember the settled state: the skip check below needs it
+        previous_status = document.status
         document.status = DocStatus.PARSING
         await db.commit()
-        
+
         try:
             # Download file from S3
             with span("ingestion.parse", doc_id=str(doc_id)):
@@ -91,10 +91,12 @@ async def _parse_document(doc_id: UUID) -> dict:
 
             # Idempotent skip when already parsed with identical content
             if (
-                document.status == DocStatus.PARSED
+                previous_status in (DocStatus.PARSED, DocStatus.INDEXED)
                 and existing_meta.get("content_hash") == content_hash
-                and document.page_count > 0
+                and (document.page_count or 0) > 0
             ):
+                document.status = previous_status
+                await db.commit()
                 return {
                     "status": "success",
                     "page_count": document.page_count,
@@ -140,63 +142,64 @@ async def _parse_document(doc_id: UUID) -> dict:
                 "page_count": parsed.page_count,
                 "idempotency_key": parse_key,
             }
-            
+
         except Exception as e:
+            await db.rollback()
             document.status = DocStatus.FAILED
             document.error_message = str(e)
             await db.commit()
-            
+
+            if is_transient(e):
+                raise  # Celery retries, then dead-letters
             return {"status": "error", "message": str(e)}
 
 
-async def _index_document(doc_id: UUID, reindex: bool = False) -> dict:
+async def _index_document(doc_id: UUID, reindex: bool = False) -> dict[str, Any]:
     """Index document for search (async implementation).
-    
+
     Args:
         doc_id: Document ID to index.
         reindex: If True, delete existing chunks first.
-        
+
     Returns:
         Result dict with status and chunk count.
     """
     async_session = get_async_session()
-    
+
     async with async_session() as db:
         # Load document and pages
-        result = await db.execute(
-            select(Document).where(Document.id == doc_id)
-        )
+        result = await db.execute(select(Document).where(Document.id == doc_id))
         document = result.scalar_one_or_none()
-        
+
         if not document:
             return {"status": "error", "message": "Document not found"}
-        
+
+        previous_status = document.status
+
         # Create index job
         job = DocumentIndexJob(
             doc_id=document.id,
             org_id=document.org_id,
             status=IndexStatus.PROCESSING,
-            embedding_model=settings.openai_embedding_model,
-            started_at=datetime.now(timezone.utc).isoformat(),
+            embedding_model=embeddings_service.model,
+            started_at=datetime.now(UTC).isoformat(),
         )
         db.add(job)
-        
+
         # Update document status
         document.status = DocStatus.INDEXING
         await db.commit()
-        
+
         try:
             content_hash = (document.doc_metadata or {}).get("content_hash")
             index_key = (
-                build_idempotency_key(document.id, content_hash, "index")
-                if content_hash
-                else None
+                build_idempotency_key(document.id, content_hash, "index") if content_hash else None
             )
 
             # Idempotent skip when already indexed for this content hash
             if (
                 not reindex
-                and document.status == DocStatus.INDEXED
+                and previous_status == DocStatus.INDEXED
                 and index_key
                 and (document.doc_metadata or {}).get("index_idempotency_key") == index_key
             ):
@@ -208,9 +211,10 @@ async def _index_document(doc_id: UUID, reindex: bool = False) -> dict:
                     )
                 ).scalar_one()
                 if chunk_count > 0:
+                    document.status = DocStatus.INDEXED
                     job.status = IndexStatus.SUCCESS
                     job.chunk_count = chunk_count
-                    job.completed_at = datetime.now(timezone.utc).isoformat()
+                    job.completed_at = datetime.now(UTC).isoformat()
                     await db.commit()
                     return {
                         "status": "success",
@@ -224,26 +228,27 @@ async def _index_document(doc_id: UUID, reindex: bool = False) -> dict:
             await db.commit()
 
             # Load pages
-            result = await db.execute(
-                select(DocumentPage)
-                .where(DocumentPage.doc_id == document.id)
-                .order_by(DocumentPage.page_number)
-            )
-            pages = result.scalars().all()
+            pages = (
+                await db.scalars(
+                    select(DocumentPage)
+                    .where(DocumentPage.doc_id == document.id)
+                    .order_by(DocumentPage.page_number)
+                )
+            ).all()
 
             if not pages:
                 raise ValueError("No pages found for document")
 
             with span("ingestion.chunk", doc_id=str(document.id)):
                 page_data = [
-                    (p.page_number, p.raw_text, p.page_metadata or {}) for p in pages
+                    PageInput(p.page_number, p.raw_text, p.page_metadata or {}) for p in pages
                 ]
                 chunks = chunking_service.chunk_pages(page_data)
                 chunks, dedup_skipped = deduplicate_chunks(chunks)
 
             if not chunks:
                 raise ValueError("No chunks generated from document")
-            
+
             # Save chunks to database
             db_chunks = []
             for chunk in chunks:
@@ -257,20 +262,20 @@ async def _index_document(doc_id: UUID, reindex: bool = False) -> dict:
                     section_heading=chunk.section_heading,
                     is_table_chunk=chunk.is_table_chunk,
                     chunk_metadata=chunk.metadata,
-                    embedding_model=settings.openai_embedding_model,
+                    embedding_model=embeddings_service.model,
                 )
                 db.add(db_chunk)
                 db_chunks.append(db_chunk)
-            
+
             await db.flush()  # Get IDs
-            
+
             with span("ingestion.embed", doc_id=str(document.id)):
                 chunk_texts = [c.text for c in chunks]
                 embeddings = await embeddings_service.embed_texts(chunk_texts)
-            
+
             # Ensure Qdrant collection exists
             await qdrant_service.ensure_collection()
-            
+
             # Upsert to Qdrant
             chunk_ids = [c.id for c in db_chunks]
             payloads = [
@@ -282,18 +287,16 @@ async def _index_document(doc_id: UUID, reindex: bool = False) -> dict:
                     "section_heading": chunk.section_heading,
                     "is_table": chunk.is_table_chunk,
                     "content_hash": (chunk.metadata or {}).get("content_hash"),
-                    "category": (
-                        document.category.value if document.category else None
-                    ),
+                    "category": (document.category.value if document.category else None),
                     "uploaded_by_user_id": str(document.uploaded_by_user_id),
                     "mime_type": document.mime_type,
                     "tags": (document.doc_metadata or {}).get("tags") or [],
-                    "embedding_model": settings.openai_embedding_model,
+                    "embedding_model": embeddings_service.model,
                     "created_at": document.created_at.isoformat()
                     if document.created_at
-                    else datetime.now(timezone.utc).isoformat(),
+                    else datetime.now(UTC).isoformat(),
                 }
-                for c, chunk in zip(db_chunks, chunks)
+                for c, chunk in zip(db_chunks, chunks, strict=False)
             ]
 
             await qdrant_service.upsert_vectors(chunk_ids, embeddings, payloads)
@@ -301,9 +304,10 @@ async def _index_document(doc_id: UUID, reindex: bool = False) -> dict:
             # Update job and document
             job.status = IndexStatus.SUCCESS
             job.chunk_count = len(chunks)
-            job.completed_at = datetime.now(timezone.utc).isoformat()
+            job.completed_at = datetime.now(UTC).isoformat()
 
             document.status = DocStatus.INDEXED
+            document.error_message = None
             document.doc_metadata = {
                 **(document.doc_metadata or {}),
                 "index_idempotency_key": index_key,
@@ -318,27 +322,30 @@ async def _index_document(doc_id: UUID, reindex: bool = False) -> dict:
                 "dedup_skipped": dedup_skipped,
                 "idempotency_key": index_key,
             }
-            
+
         except Exception as e:
+            await db.rollback()
             job.status = IndexStatus.FAILED
             job.error_message = str(e)
-            job.completed_at = datetime.now(timezone.utc).isoformat()
-            
+            job.completed_at = datetime.now(UTC).isoformat()
+
             document.status = DocStatus.FAILED
             document.error_message = str(e)
-            
+
             await db.commit()
-            
+
+            if is_transient(e):
+                raise  # Celery retries, then dead-letters
             return {"status": "error", "message": str(e)}
 
 
-async def _cleanup_failed():
+async def _cleanup_failed() -> int:
     """Clean up failed documents older than 24 hours."""
     async_session = get_async_session()
-    
+
     async with async_session() as db:
-        cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
-        
+        cutoff = datetime.now(UTC) - timedelta(hours=24)
+
         result = await db.execute(
             select(Document)
             .where(Document.status == DocStatus.FAILED)
@@ -346,23 +353,21 @@ async def _cleanup_failed():
             .where(Document.deleted_at.is_(None))
         )
         documents = result.scalars().all()
-        
+
         for doc in documents:
             # Delete from S3
-            try:
+            with contextlib.suppress(Exception):
                 storage_service.delete_file(doc.storage_key, org_id=doc.org_id)
-            except Exception:
-                pass
-            
+
             # Soft delete
-            doc.deleted_at = datetime.now(timezone.utc)
-        
+            doc.deleted_at = datetime.now(UTC)
+
         await db.commit()
-        
+
         return len(documents)
 
 
-def _retry_or_dead_letter(task, exc: Exception, *, task_name: str, doc_id: str) -> None:
+def _retry_or_dead_letter(task: Any, exc: Exception, *, task_name: str, doc_id: str) -> NoReturn:
     """Retry with jitter; route to dead-letter queue after max retries."""
     if task.request.retries >= task.max_retries:
         record_dead_letter.delay(task_name, doc_id, str(exc))
@@ -372,7 +377,9 @@ def _retry_or_dead_letter(task, exc: Exception, *, task_name: str, doc_id: str) 
 
 
 @celery_app.task(name="app.tasks.document_tasks.record_dead_letter")
-def record_dead_letter(task_name: str, doc_id: str, error: str, idempotency_key: str | None = None):
+def record_dead_letter(
+    task_name: str, doc_id: str, error: str, idempotency_key: str | None = None
+) -> dict[str, str]:
     """Persist dead-letter metadata for operator review."""
     task_log.error(
         "task_dead_letter",
@@ -390,14 +397,14 @@ def record_dead_letter(task_name: str, doc_id: str, error: str, idempotency_key:
     time_limit=settings.celery_parse_time_limit,
     soft_time_limit=max(settings.celery_parse_time_limit - 120, 300),
 )
-def parse_document_task(self, doc_id: str, idempotency_key: str | None = None):
+def parse_document_task(
+    self: Any, doc_id: str, idempotency_key: str | None = None
+) -> dict[str, Any]:
     """Parse a document and extract text."""
     try:
-        result = asyncio.run(_parse_document(UUID(doc_id)))
-        if result["status"] == "success" and not result.get("skipped"):
+        result = run_in_worker_loop(_parse_document(UUID(doc_id)))
+        if result["status"] == "success":
             index_document_task.delay(doc_id, idempotency_key=result.get("idempotency_key"))
-        elif result["status"] == "success":
-            index_document_task.delay(doc_id, idempotency_key=idempotency_key)
         return result
     except Exception as exc:
         _retry_or_dead_letter(self, exc, task_name="parse_document", doc_id=doc_id)
@@ -409,25 +416,27 @@ def parse_document_task(self, doc_id: str, idempotency_key: str | None = None):
     time_limit=settings.celery_index_time_limit,
     soft_time_limit=max(settings.celery_index_time_limit - 300, 600),
 )
-def index_document_task(self, doc_id: str, reindex: bool = False, idempotency_key: str | None = None):
+def index_document_task(
+    self: Any, doc_id: str, reindex: bool = False, idempotency_key: str | None = None
+) -> dict[str, Any]:
     """Index a document for search."""
     try:
-        return asyncio.run(_index_document(UUID(doc_id), reindex))
+        return run_in_worker_loop(_index_document(UUID(doc_id), reindex))
     except Exception as exc:
         _retry_or_dead_letter(self, exc, task_name="index_document", doc_id=doc_id)
 
 
 @celery_app.task
-def cleanup_failed_documents():
+def cleanup_failed_documents() -> dict[str, int]:
     """Clean up failed documents older than 24 hours."""
-    count = asyncio.run(_cleanup_failed())
+    count = run_in_worker_loop(_cleanup_failed())
     return {"cleaned_up": count}
 
 
 @celery_app.task
-def delete_document_resources_task(doc_id: str, org_id: str, storage_key: str):
+def delete_document_resources_task(doc_id: str, org_id: str, storage_key: str) -> dict[str, str]:
     """Delete document resources from S3 and Qdrant.
-    
+
     Args:
         doc_id: Document ID.
         org_id: Organization ID (tenant scope).
@@ -439,10 +448,10 @@ def delete_document_resources_task(doc_id: str, org_id: str, storage_key: str):
 
         # Delete from S3
         storage_service.delete_file(storage_key, org_id=org_uuid)
-        
+
         # Delete from Qdrant
         qdrant_service.delete_by_doc_id_sync(UUID(doc_id), org_uuid)
-        
+
         return {"status": "success", "message": f"Resources deleted for {doc_id}"}
     except PermissionError as exc:
         return {"status": "error", "message": str(exc)}

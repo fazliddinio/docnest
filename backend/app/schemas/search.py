@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import Field
 
+from app.models.document import DocCategory
 from app.models.logs import SearchMode
 from app.schemas.common import BaseSchema
 
@@ -28,7 +29,7 @@ class SearchFilters(BaseSchema):
     """Search filter options."""
 
     doc_ids: list[UUID] | None = None
-    categories: list[str] | None = None
+    categories: list[DocCategory] | None = None
     date_range: DateRange | None = None
     uploaded_by_user_ids: list[UUID] | None = None
     tags: list[str] | None = None
@@ -79,9 +80,9 @@ class RAGConfig(BaseSchema):
     """RAG configuration options."""
 
     max_context_chunks: int = Field(default=5, ge=1, le=20)
-    max_tokens: int = Field(default=500, ge=100, le=2000)
+    max_tokens: int = Field(default=1200, ge=100, le=2000)
     temperature: float = Field(default=0.2, ge=0, le=1)
-    model: str = "gpt-4-turbo"
+    model: str | None = None  # None: OPENAI_CHAT_MODEL
 
 
 class RAGRequest(BaseSchema):

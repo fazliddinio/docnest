@@ -8,13 +8,11 @@ interface AuthState {
     user: User | null;
     organizations: Organization[];
     currentOrg: Organization | null;
-    accessToken: string | null;
-    refreshToken: string | null;
     isAuthenticated: boolean;
 
-    setAuth: (user: User, orgs: Organization[], tokens: { access_token: string; refresh_token: string }) => void;
+    setAuth: (user: User, orgs: Organization[]) => void;
     setCurrentOrg: (org: Organization) => void;
-    logout: () => void;
+    logout: () => Promise<void>;
     _hasRehydrated: boolean;
     setHasRehydrated: (state: boolean) => void;
 }
@@ -25,38 +23,28 @@ export const useAuthStore = create<AuthState>()(
             user: null,
             organizations: [],
             currentOrg: null,
-            accessToken: null,
-            refreshToken: null,
             isAuthenticated: false,
 
-            setAuth: (user, organizations, tokens) => {
-                if (typeof window !== 'undefined') {
-                    localStorage.setItem('access_token', tokens.access_token);
-                    localStorage.setItem('refresh_token', tokens.refresh_token);
-                }
+            setAuth: (user, organizations) => {
                 set({
                     user,
                     organizations,
                     currentOrg: organizations[0] || null,
-                    accessToken: tokens.access_token,
-                    refreshToken: tokens.refresh_token,
                     isAuthenticated: true,
                 });
             },
 
             setCurrentOrg: (org) => set({ currentOrg: org }),
 
-            logout: () => {
-                if (typeof window !== 'undefined') {
-                    localStorage.removeItem('access_token');
-                    localStorage.removeItem('refresh_token');
-                }
+            logout: async () => {
+                await fetch('/api/auth/logout', {
+                    method: 'POST',
+                    credentials: 'include',
+                });
                 set({
                     user: null,
                     organizations: [],
                     currentOrg: null,
-                    accessToken: null,
-                    refreshToken: null,
                     isAuthenticated: false,
                 });
             },
@@ -74,6 +62,6 @@ export const useAuthStore = create<AuthState>()(
             onRehydrateStorage: () => (state) => {
                 state?.setHasRehydrated(true);
             },
-        }
-    )
+        },
+    ),
 );

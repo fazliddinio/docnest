@@ -1,17 +1,18 @@
 """Extended tests for health check endpoints."""
 
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from httpx import AsyncClient
-from unittest.mock import patch, AsyncMock
 
 
 @pytest.mark.asyncio
 async def test_health_check_all_services_healthy(client: AsyncClient):
     """Test health check when all services are healthy."""
     response = await client.get("/api/v1/health")
-    
+
     assert response.status_code == 200
-    data = response.json()["data"]
+    data = response.json()
     assert "status" in data
     assert "services" in data
     assert "database" in data["services"]
@@ -27,11 +28,11 @@ async def test_health_check_with_unhealthy_service(client: AsyncClient):
             status="unhealthy",
             latency_ms=0,
         )
-        
+
         response = await client.get("/api/v1/health")
-        
+
         assert response.status_code == 200
-        data = response.json()["data"]
+        data = response.json()
         assert data["status"] == "degraded" or data["status"] == "healthy"
 
 
@@ -39,15 +40,14 @@ async def test_health_check_with_unhealthy_service(client: AsyncClient):
 async def test_health_check_includes_all_dependencies(client: AsyncClient):
     """Test health check includes all dependencies."""
     response = await client.get("/api/v1/health")
-    
+
     assert response.status_code == 200
-    data = response.json()["data"]
+    data = response.json()
     services = data["services"]
-    
+
     # Check all expected services are present
     assert "database" in services
     assert "redis" in services
     assert "qdrant" in services
     assert "storage" in services
     assert "openai" in services
-

@@ -1,10 +1,7 @@
 """S3/MinIO and Local storage service."""
 
-import io
-import os
-import shutil
+from contextlib import suppress
 from pathlib import Path
-from typing import BinaryIO
 from uuid import UUID
 
 import boto3
@@ -21,7 +18,7 @@ class StorageService:
     def __init__(self):
         """Initialize storage backend."""
         self.storage_type = settings.storage_type
-        
+
         if self.storage_type == "s3":
             self.client = boto3.client(
                 "s3",
@@ -44,12 +41,12 @@ class StorageService:
         content_type: str = "application/octet-stream",
     ) -> str:
         """Upload a file.
-        
+
         Args:
             file_content: The file content as bytes.
             storage_key: The object key / file path.
             content_type: The MIME type of the file.
-            
+
         Returns:
             The storage key of the uploaded file.
         """
@@ -66,19 +63,19 @@ class StorageService:
             file_path.parent.mkdir(parents=True, exist_ok=True)
             with open(file_path, "wb") as f:
                 f.write(file_content)
-                
+
         return storage_key
 
     def download_file(self, storage_key: str, org_id: UUID | None = None) -> bytes:
         """Download a file.
-        
+
         Args:
             storage_key: The object key / file path.
             org_id: When set, verify the key belongs to this organization.
-            
+
         Returns:
             The file content as bytes.
-            
+
         Raises:
             FileNotFoundError: If the file doesn't exist.
             PermissionError: If org_id is set and the key is not org-scoped.
@@ -94,7 +91,7 @@ class StorageService:
                 return response["Body"].read()
             except ClientError as e:
                 if e.response["Error"]["Code"] == "NoSuchKey":
-                    raise FileNotFoundError(f"File not found: {storage_key}")
+                    raise FileNotFoundError(f"File not found: {storage_key}") from e
                 raise
         else:
             # Local storage
@@ -106,14 +103,14 @@ class StorageService:
 
     def delete_file(self, storage_key: str, org_id: UUID | None = None) -> bool:
         """Delete a file.
-        
+
         Args:
             storage_key: The object key / file path.
             org_id: When set, verify the key belongs to this organization.
-            
+
         Returns:
             True if deleted successfully.
-            
+
         Raises:
             PermissionError: If org_id is set and the key is not org-scoped.
         """
@@ -134,11 +131,8 @@ class StorageService:
             if file_path.exists():
                 try:
                     file_path.unlink()
-                    # Try to remove empty parent directories
-                    try:
+                    with suppress(OSError):
                         file_path.parent.rmdir()
-                    except OSError:
-                        pass # Directory not empty
                     return True
                 except OSError:
                     return False
@@ -146,10 +140,10 @@ class StorageService:
 
     def file_exists(self, storage_key: str) -> bool:
         """Check if a file exists.
-        
+
         Args:
             storage_key: The object key / file path.
-            
+
         Returns:
             True if the file exists.
         """
@@ -172,11 +166,11 @@ class StorageService:
         expires_in: int = 3600,
     ) -> str:
         """Generate a URL for downloading a file.
-        
+
         Args:
             storage_key: The object key / file path.
             expires_in: URL expiration time in seconds (S3 only).
-            
+
         Returns:
             The URL.
         """

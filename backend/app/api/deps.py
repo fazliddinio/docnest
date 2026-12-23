@@ -1,6 +1,5 @@
 """API dependencies for authentication and authorization."""
 
-from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
 
@@ -10,11 +9,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.security import decode_token
 from app.models.organization import Organization, OrganizationMembership, OrgRole
 from app.models.user import User
-
 
 # Bearer token security scheme
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -56,52 +55,50 @@ async def get_current_user(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> User:
     """Get current authenticated user from JWT token.
-    
+
     Args:
         credentials: Bearer token from Authorization header.
         db: Database session.
-        
+
     Returns:
         The authenticated user.
-        
+
     Raises:
         AuthenticationError: If token is invalid or user not found.
     """
     if not credentials:
         raise AuthenticationError("Missing authentication token")
-    
+
     payload = decode_token(credentials.credentials)
     if not payload:
         raise AuthenticationError("Invalid or expired token")
-    
+
     # Verify token type
     if payload.get("type") != "access":
         raise AuthenticationError("Invalid token type")
-    
+
     # Get user ID from token
     user_id = payload.get("sub")
     if not user_id:
         raise AuthenticationError("Invalid token payload")
-    
+
     # Load user from database
     try:
         user_uuid = UUID(user_id)
-    except ValueError:
-        raise AuthenticationError("Invalid user ID in token")
-    
+    except ValueError as err:
+        raise AuthenticationError("Invalid user ID in token") from err
+
     result = await db.execute(
-        select(User)
-        .where(User.id == user_uuid)
-        .where(User.deleted_at.is_(None))
+        select(User).where(User.id == user_uuid).where(User.deleted_at.is_(None))
     )
     user = result.scalar_one_or_none()
-    
+
     if not user:
         raise AuthenticationError("User not found")
-    
+
     if not user.is_active:
         raise AuthenticationError("User account is disabled")
-    
+
     return user
 
 
@@ -109,16 +106,24 @@ async def get_current_user(
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
+def get_app_settings() -> Settings:
+    """FastAPI dependency: cached application settings."""
+    return get_settings()
+
+
+AppSettings = Annotated[Settings, Depends(get_app_settings)]
+
+
 async def get_current_user_with_orgs(
     user: CurrentUser,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> User:
     """Get current user with organizations loaded.
-    
+
     Args:
         user: Current authenticated user.
         db: Database session.
-        
+
     Returns:
         User with memberships relationship loaded.
     """
@@ -138,7 +143,7 @@ class OrgMembershipChecker:
 
     def __init__(self, required_role: OrgRole | None = None):
         """Initialize with required minimum role.
-        
+
         Args:
             required_role: Minimum role required for access.
                 None = any membership
@@ -162,15 +167,15 @@ class OrgMembershipChecker:
         db: Annotated[AsyncSession, Depends(get_db)],
     ) -> OrganizationMembership:
         """Check if user is a member of the organization with required role.
-        
+
         Args:
             org_id: Organization ID from path.
             user: Current authenticated user.
             db: Database session.
-            
+
         Returns:
             The user's membership record.
-            
+
         Raises:
             NotFoundError: If organization doesn't exist.
             AuthorizationError: If user doesn't have required role.
@@ -182,31 +187,30 @@ class OrgMembershipChecker:
             .where(Organization.deleted_at.is_(None))
         )
         org = result.scalar_one_or_none()
-        
+
         if not org:
             raise NotFoundError("Organization")
-        
+
         # Check membership
-        result = await db.execute(
+        membership = await db.scalar(
             select(OrganizationMembership)
             .where(OrganizationMembership.org_id == org_id)
             .where(OrganizationMembership.user_id == user.id)
         )
-        membership = result.scalar_one_or_none()
-        
+
         if not membership:
             raise AuthorizationError("You are not a member of this organization")
-        
+
         # Check role if required
         if self.required_role:
             user_level = self._role_hierarchy.get(membership.role, 0)
             required_level = self._role_hierarchy.get(self.required_role, 0)
-            
+
             if user_level < required_level:
                 raise AuthorizationError(
                     f"This action requires {self.required_role.value} role or higher"
                 )
-        
+
         return membership
 
 
@@ -225,20 +229,20 @@ OrgOwner = Annotated[OrganizationMembership, Depends(require_owner)]
 
 def get_client_ip(request: Request) -> str | None:
     """Extract client IP from request.
-    
+
     Args:
         request: FastAPI request object.
-        
+
     Returns:
         Client IP address or None.
     """
-    # Check X-Forwarded-For header first (for proxied requests)
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    
+    if get_settings().trust_proxy_headers:
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+
     # Fall back to direct client
     if request.client:
         return request.client.host
-    
+
     return None

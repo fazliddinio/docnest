@@ -1,12 +1,16 @@
 """User and authentication related models."""
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, Uuid
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import BaseModel, SoftDeleteMixin
+
+if TYPE_CHECKING:
+    from app.models.organization import OrganizationMembership
 
 
 class User(BaseModel, SoftDeleteMixin):
@@ -60,7 +64,7 @@ class User(BaseModel, SoftDeleteMixin):
         foreign_keys="OrganizationMembership.user_id",
         cascade="all, delete-orphan",
     )
-    
+
     def __repr__(self) -> str:
         return f"<User {self.email}>"
 
@@ -101,8 +105,8 @@ class RefreshToken(BaseModel):
         """Check if the token is expired."""
         expires = self.expires_at
         if expires.tzinfo is None:
-            expires = expires.replace(tzinfo=timezone.utc)
-        return datetime.now(timezone.utc) > expires
+            expires = expires.replace(tzinfo=UTC)
+        return datetime.now(UTC) > expires
 
     @property
     def is_revoked(self) -> bool:
@@ -119,4 +123,3 @@ class RefreshToken(BaseModel):
 
 
 # Import OrganizationMembership for type hints
-from app.models.organization import OrganizationMembership  # noqa: E402, F401

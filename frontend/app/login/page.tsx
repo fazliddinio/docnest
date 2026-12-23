@@ -6,14 +6,13 @@ import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { FileText, Loader2, Eye, EyeOff } from 'lucide-react';
+import { FileText, Loader2, Eye, EyeOff, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import apiClient from '@/lib/api-client';
 import { useAuthStore } from '@/lib/store';
-import { ApiResponse, LoginResponse, MeResponse } from '@/lib/types';
+import { reportClientError } from '@/lib/observability';
 
 const loginSchema = z.object({
     email: z.string().email('Invalid email address'),
@@ -42,132 +41,136 @@ export default function LoginPage() {
         setIsLoading(true);
 
         try {
-            // Login
-            const loginRes = await apiClient.post<ApiResponse<LoginResponse>>('/auth/login', data);
-            const { user, tokens } = loginRes.data.data;
+            const loginResponse = await fetch('/api/auth/login', {
+                method: 'POST',
+                credentials: 'include',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data),
+            });
+            const loginPayload = await loginResponse.json();
 
-            // Store tokens
-            localStorage.setItem('access_token', tokens.access_token);
-            localStorage.setItem('refresh_token', tokens.refresh_token);
-
-            // Get organizations
-            const meRes = await apiClient.get<ApiResponse<MeResponse>>('/auth/me');
-            const { organizations } = meRes.data.data;
-
-            setAuth(user, organizations, tokens);
-            router.push('/dashboard');
-        } catch (err: any) {
-            console.error('Login error details:', err);
-            const errorData = err.response?.data;
-            const errorMessage = errorData?.error?.message;
-
-            if (errorMessage) {
-                setError(errorMessage);
-            } else if (err.message) {
-                setError(err.message);
-            } else {
-                setError('Login failed. Please check your connection and try again.');
+            if (!loginResponse.ok) {
+                setError(loginPayload?.error?.message || loginPayload?.detail || 'Login failed');
+                return;
             }
+
+            const meResponse = await fetch('/api/auth/me', { credentials: 'include' });
+            const mePayload = await meResponse.json();
+
+            if (!meResponse.ok) {
+                setError('Login succeeded but session validation failed');
+                return;
+            }
+
+            const { user, organizations } = mePayload.data;
+            setAuth(user, organizations);
+
+            const next =
+                typeof window !== 'undefined'
+                    ? new URLSearchParams(window.location.search).get('next') || '/dashboard'
+                    : '/dashboard';
+            router.push(next);
+        } catch (err) {
+            reportClientError(err, { surface: 'login' });
+            setError('Login failed. Please check your connection and try again.');
         } finally {
             setIsLoading(false);
         }
     };
 
     return (
-        <div className="min-h-screen flex items-center justify-center bg-slate-950 relative overflow-hidden px-4">
-            {/* Background Effects */}
-            <div className="absolute top-[-20%] left-[-10%] w-[50%] h-[50%] bg-blue-600/20 rounded-full blur-[120px]" />
-            <div className="absolute bottom-[-20%] right-[-10%] w-[50%] h-[50%] bg-cyan-600/20 rounded-full blur-[120px]" />
-
-            <div className="absolute top-8 left-8 z-20">
-                <Link href="/" className="flex items-center gap-2 text-slate-400 hover:text-white transition-colors">
-                    <div className="h-8 w-8 rounded-full bg-white/5 border border-white/10 flex items-center justify-center">
+        <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-slate-950 px-4">
+            <div className="absolute left-8 top-8 z-20">
+                <Link href="/" className="flex items-center gap-2 text-slate-300 transition-colors hover:text-white">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-white/5">
                         <FileText className="h-4 w-4" />
                     </div>
                     <span className="text-sm font-medium">Back to Home</span>
                 </Link>
             </div>
 
-            <Card className="w-full max-w-md glass border-white/10 relative z-10">
-                <CardHeader className="space-y-1 text-center pb-8">
-                    <div className="flex justify-center mb-6">
-                        <div className="h-14 w-14 rounded-xl bg-gradient-to-br from-blue-500 to-cyan-500 flex items-center justify-center shadow-lg shadow-blue-500/25">
-                            <FileText className="h-7 w-7 text-white" />
-                        </div>
+            <Card className="glass relative z-10 w-full max-w-md border-white/10">
+                <CardHeader className="space-y-3 pb-8 text-center">
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-cyan-500 shadow-lg shadow-blue-500/30">
+                        <Sparkles className="h-6 w-6 text-white" />
                     </div>
-                    <CardTitle className="text-3xl font-bold text-white tracking-tight">Welcome back</CardTitle>
-                    <CardDescription className="text-slate-400 text-base">
+                    <CardTitle className="text-3xl font-bold tracking-tight text-white">Welcome back</CardTitle>
+                    <CardDescription className="text-base text-slate-300">
                         Sign in to your account to continue
                     </CardDescription>
                 </CardHeader>
                 <CardContent>
                     <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
                         {error && (
-                            <div className="p-4 rounded-lg bg-red-500/10 border border-red-500/20 text-red-300 text-sm font-medium animate-fadeIn">
+                            <div
+                                role="alert"
+                                className="animate-fadeIn rounded-lg border border-red-500/20 bg-red-500/10 p-4 text-sm font-medium text-red-200"
+                            >
                                 {error}
                             </div>
                         )}
 
                         <div className="space-y-2">
-                            <Label htmlFor="email" className="text-slate-300 text-sm font-medium">Email</Label>
+                            <Label htmlFor="email" className="text-sm font-medium text-slate-200">
+                                Email
+                            </Label>
                             <Input
                                 id="email"
                                 type="email"
+                                autoComplete="email"
                                 placeholder="name@example.com"
-                                className="bg-slate-900/50 border-white/10 text-white placeholder:text-slate-600 h-10 focus-visible:ring-blue-500/50 focus-visible:border-blue-500/50 transition-all"
+                                className="h-10 border-white/10 bg-slate-900/50 text-white"
                                 {...register('email')}
                             />
                             {errors.email && (
-                                <p className="text-red-400 text-xs mt-1 ml-1">{errors.email.message}</p>
+                                <p className="ml-1 mt-1 text-xs text-red-300">{errors.email.message}</p>
                             )}
                         </div>
 
                         <div className="space-y-2">
-                            <div className="flex items-center justify-between">
-                                <Label htmlFor="password" className="text-slate-300 text-sm font-medium">Password</Label>
-                                <Link href="/forgot-password" className="text-xs text-blue-400 hover:text-blue-300">
-                                    Forgot password?
-                                </Link>
-                            </div>
+                            <Label htmlFor="password" className="text-sm font-medium text-slate-200">
+                                Password
+                            </Label>
                             <div className="relative">
                                 <Input
                                     id="password"
-                                    type={showPassword ? "text" : "password"}
-                                    className="bg-slate-900/50 border-white/10 text-white placeholder:text-slate-600 h-10 pr-10 focus-visible:ring-blue-500/50 focus-visible:border-blue-500/50 transition-all"
+                                    type={showPassword ? 'text' : 'password'}
+                                    autoComplete="current-password"
+                                    className="h-10 border-white/10 bg-slate-900/50 pr-10 text-white"
                                     {...register('password')}
                                 />
                                 <Button
                                     type="button"
                                     variant="ghost"
                                     size="sm"
-                                    className="absolute right-0 top-0 h-full px-3 py-2 hover:bg-transparent text-slate-400 hover:text-white"
+                                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                                    className="absolute right-0 top-0 h-full px-3 hover:bg-transparent"
                                     onClick={() => setShowPassword(!showPassword)}
                                 >
-                                    {showPassword ? (
-                                        <EyeOff className="h-4 w-4" />
-                                    ) : (
-                                        <Eye className="h-4 w-4" />
-                                    )}
+                                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                                 </Button>
                             </div>
                             {errors.password && (
-                                <p className="text-red-400 text-xs mt-1 ml-1">{errors.password.message}</p>
+                                <p className="ml-1 mt-1 text-xs text-red-300">{errors.password.message}</p>
                             )}
                         </div>
 
                         <Button
                             type="submit"
-                            className="w-full bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 shadow-lg shadow-blue-500/20 h-10 text-base"
+                            className="h-10 w-full bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700"
                             disabled={isLoading}
                         >
                             {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                             Sign In
                         </Button>
 
-                        <p className="text-center text-sm text-slate-400 pt-2">
+                        <p className="pt-2 text-center text-sm text-slate-400">
                             Don&apos;t have an account?{' '}
-                            <Link href="/register" className="text-blue-400 hover:text-blue-300 font-medium hover:underline">
-                                Sign up
+                            <Link
+                                href="/register"
+                                className="font-medium text-blue-400 hover:text-blue-300 hover:underline"
+                            >
+                                Create one
                             </Link>
                         </p>
                     </form>

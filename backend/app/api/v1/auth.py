@@ -1,19 +1,16 @@
 """Authentication endpoints."""
 
 import hashlib
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
-from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.api.deps import CurrentUser, CurrentUserWithOrgs
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.slugs import slugify
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -21,6 +18,7 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
+from app.core.slugs import slugify
 from app.models.organization import Organization, OrganizationMembership, OrgRole
 from app.models.subscription import (
     OrganizationSubscription,
@@ -34,6 +32,7 @@ from app.schemas.auth import (
     LoginResponse,
     MeResponse,
     OrganizationBasic,
+    PasswordChange,
     TokenRefreshRequest,
     TokenRefreshResponse,
     TokenResponse,
@@ -41,7 +40,6 @@ from app.schemas.auth import (
     UserLogin,
     UserResponse,
     UserUpdate,
-    PasswordChange,
 )
 from app.schemas.common import SuccessResponse
 
@@ -64,30 +62,28 @@ async def register(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> SuccessResponse[AuthResponse]:
     """Register a new user with organization.
-    
+
     Creates a new user account, organization, and membership.
     The user becomes the owner of the new organization.
-    
+
     Args:
         data: Registration data including email, password, and org name.
         db: Database session.
-        
+
     Returns:
         User info, organization, and JWT tokens.
-        
+
     Raises:
         HTTPException: If email already exists.
     """
     # Check if email already exists
-    result = await db.execute(
-        select(User).where(User.email == data.email.lower())
-    )
+    result = await db.execute(select(User).where(User.email == data.email.lower()))
     if result.scalar_one_or_none():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "CONFLICT", "message": "Email already registered"},
         )
-    
+
     # Create user
     user = User(
         email=data.email.lower(),
@@ -96,21 +92,19 @@ async def register(
     )
     db.add(user)
     await db.flush()  # Get user ID
-    
+
     # Generate unique slug
     base_slug = slugify(data.organization_name)
     slug = base_slug
     counter = 1
-    
+
     while True:
-        result = await db.execute(
-            select(Organization).where(Organization.slug == slug)
-        )
+        result = await db.execute(select(Organization).where(Organization.slug == slug))
         if not result.scalar_one_or_none():
             break
         slug = f"{base_slug}-{counter}"
         counter += 1
-    
+
     # Create organization
     org = Organization(
         name=data.organization_name,
@@ -119,22 +113,19 @@ async def register(
     )
     db.add(org)
     await db.flush()
-    
+
     # Create membership (owner)
     membership = OrganizationMembership(
         org_id=org.id,
         user_id=user.id,
         role=OrgRole.OWNER,
-        invitation_accepted_at=datetime.now(timezone.utc),
+        invitation_accepted_at=datetime.now(UTC),
     )
     db.add(membership)
-    
+
     # Get or create free plan
-    result = await db.execute(
-        select(Plan).where(Plan.name == PlanTier.FREE)
-    )
-    plan = result.scalar_one_or_none()
-    
+    plan = await db.scalar(select(Plan).where(Plan.name == PlanTier.FREE))
+
     if not plan:
         # Create default free plan
         plan = Plan(
@@ -148,9 +139,9 @@ async def register(
         )
         db.add(plan)
         await db.flush()
-    
+
     # Create subscription (free trial)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     subscription = OrganizationSubscription(
         org_id=org.id,
         plan_id=plan.id,
@@ -160,25 +151,23 @@ async def register(
         current_period_end=now + timedelta(days=30),
     )
     db.add(subscription)
-    
+
     await db.commit()
-    
+
     # Generate tokens
     access_token = create_access_token({"sub": str(user.id)})
     refresh_token = create_refresh_token({"sub": str(user.id)})
-    
+
     # Store refresh token hash
     token_hash = hashlib.sha256(refresh_token.encode()).hexdigest()
     refresh_token_record = RefreshToken(
         user_id=user.id,
         token_hash=token_hash,
-        expires_at=datetime.now(timezone.utc) + timedelta(
-            days=settings.jwt_refresh_token_expire_days
-        ),
+        expires_at=datetime.now(UTC) + timedelta(days=settings.jwt_refresh_token_expire_days),
     )
     db.add(refresh_token_record)
     await db.commit()
-    
+
     return SuccessResponse(
         data=AuthResponse(
             user=UserResponse(
@@ -211,56 +200,52 @@ async def login(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> SuccessResponse[LoginResponse]:
     """Login with email and password.
-    
+
     Args:
         data: Login credentials.
         db: Database session.
-        
+
     Returns:
         User info and JWT tokens.
-        
+
     Raises:
         HTTPException: If credentials are invalid.
     """
     # Find user by email
     result = await db.execute(
-        select(User)
-        .where(User.email == data.email.lower())
-        .where(User.deleted_at.is_(None))
+        select(User).where(User.email == data.email.lower()).where(User.deleted_at.is_(None))
     )
     user = result.scalar_one_or_none()
-    
+
     if not user or not verify_password(data.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"code": "UNAUTHORIZED", "message": "Invalid email or password"},
         )
-    
+
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"code": "UNAUTHORIZED", "message": "Account is disabled"},
         )
-    
+
     # Update last login
-    user.last_login_at = datetime.now(timezone.utc)
-    
+    user.last_login_at = datetime.now(UTC)
+
     # Generate tokens
     access_token = create_access_token({"sub": str(user.id)})
     refresh_token = create_refresh_token({"sub": str(user.id)})
-    
+
     # Store refresh token hash
     token_hash = hashlib.sha256(refresh_token.encode()).hexdigest()
     refresh_token_record = RefreshToken(
         user_id=user.id,
         token_hash=token_hash,
-        expires_at=datetime.now(timezone.utc) + timedelta(
-            days=settings.jwt_refresh_token_expire_days
-        ),
+        expires_at=datetime.now(UTC) + timedelta(days=settings.jwt_refresh_token_expire_days),
     )
     db.add(refresh_token_record)
     await db.commit()
-    
+
     return SuccessResponse(
         data=LoginResponse(
             user=UserResponse(
@@ -287,14 +272,14 @@ async def refresh_token(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> SuccessResponse[TokenRefreshResponse]:
     """Refresh access token using refresh token.
-    
+
     Args:
         data: Refresh token.
         db: Database session.
-        
+
     Returns:
         New access token.
-        
+
     Raises:
         HTTPException: If refresh token is invalid or expired.
     """
@@ -305,14 +290,14 @@ async def refresh_token(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"code": "UNAUTHORIZED", "message": "Invalid refresh token"},
         )
-    
+
     user_id = payload.get("sub")
     if not user_id:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"code": "UNAUTHORIZED", "message": "Invalid token payload"},
         )
-    
+
     # Verify token hash exists and is not revoked
     token_hash = hashlib.sha256(data.refresh_token.encode()).hexdigest()
     result = await db.execute(
@@ -321,16 +306,16 @@ async def refresh_token(
         .where(RefreshToken.revoked_at.is_(None))
     )
     token_record = result.scalar_one_or_none()
-    
+
     if not token_record or not token_record.is_valid:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"code": "UNAUTHORIZED", "message": "Refresh token expired or revoked"},
         )
-    
+
     # Generate new access token
     access_token = create_access_token({"sub": user_id})
-    
+
     return SuccessResponse(
         data=TokenRefreshResponse(
             access_token=access_token,
@@ -344,10 +329,10 @@ async def get_current_user_info(
     user: CurrentUserWithOrgs,
 ) -> SuccessResponse[MeResponse]:
     """Get current user info with organizations.
-    
+
     Args:
         user: Current authenticated user with memberships loaded.
-        
+
     Returns:
         User info and list of organizations.
     """
@@ -361,7 +346,7 @@ async def get_current_user_info(
         for m in user.memberships
         if m.organization.deleted_at is None
     ]
-    
+
     return SuccessResponse(
         data=MeResponse(
             user=UserResponse(
@@ -385,19 +370,19 @@ async def update_current_user(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> SuccessResponse[UserResponse]:
     """Update current user profile.
-    
+
     Args:
         data: Data to update.
         user: Current authenticated user.
         db: Database session.
-        
+
     Returns:
         Updated user info.
     """
     user.name = data.name
     await db.commit()
     await db.refresh(user)
-    
+
     return SuccessResponse(
         data=UserResponse(
             id=user.id,
@@ -418,12 +403,12 @@ async def change_password(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> SuccessResponse[None]:
     """Change current user password.
-    
+
     Args:
         data: Old and new password.
         user: Current authenticated user.
         db: Database session.
-        
+
     Raises:
         HTTPException: If old password is incorrect.
     """
@@ -432,7 +417,7 @@ async def change_password(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"code": "INVALID_PASSWORD", "message": "Incorrect current password"},
         )
-    
+
     user.password_hash = hash_password(data.new_password)
 
     # Revoke all outstanding refresh tokens so a stolen token can't
@@ -441,7 +426,7 @@ async def change_password(
         update(RefreshToken)
         .where(RefreshToken.user_id == user.id)
         .where(RefreshToken.revoked_at.is_(None))
-        .values(revoked_at=datetime.now(timezone.utc))
+        .values(revoked_at=datetime.now(UTC))
     )
 
     await db.commit()

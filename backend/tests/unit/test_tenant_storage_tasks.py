@@ -3,10 +3,10 @@
 from uuid import uuid4
 
 import pytest
-
 from app.services.storage import StorageService
-from app.services.tenant import assert_storage_key_belongs_to_org, filter_doc_ids_for_org
+from app.services.tenant import filter_doc_ids_for_org
 from app.tasks import document_tasks as task_module
+
 from tests.unit.tenant_isolation_helpers import make_tenant_test_db, seed_two_orgs_with_chunks
 
 
@@ -16,13 +16,10 @@ async def test_filter_doc_ids_for_org_drops_foreign_ids():
     org_a, _chunk_a, org_b, _chunk_b = await seed_two_orgs_with_chunks(factory)
 
     async with factory() as db:
+        from app.models.document import Document
         from sqlalchemy import select
 
-        from app.models.document import Document
-
-        doc_b = (
-            await db.execute(select(Document).where(Document.org_id == org_b.id))
-        ).scalar_one()
+        doc_b = (await db.execute(select(Document).where(Document.org_id == org_b.id))).scalar_one()
         filtered = await filter_doc_ids_for_org(db, org_a.id, [doc_b.id])
 
     assert filtered == []

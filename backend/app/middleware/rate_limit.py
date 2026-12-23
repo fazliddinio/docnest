@@ -1,85 +1,89 @@
-"""Rate limiting middleware for FastAPI."""
+"""Rate limiting middleware."""
 
-from fastapi import Request, HTTPException, status
-from fastapi.responses import JSONResponse
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from fastapi import HTTPException, Request, status
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.api.deps import get_client_ip
-from app.services.rate_limit import check_rate_limit, RateLimitResult
+from app.core.problem import problem_response
+from app.core.security import decode_token
+from app.services.rate_limit import check_rate_limit
+
+if TYPE_CHECKING:
+    from starlette.middleware.base import RequestResponseEndpoint
+    from starlette.responses import Response
+
+EXEMPT_PATHS = frozenset(
+    {
+        "/",
+        "/docs",
+        "/health",
+        "/health/live",
+        "/health/ready",
+        "/api/v1/health",
+        "/metrics",
+        "/openapi.json",
+        "/redoc",
+    }
+)
+
+
+def _client_key(request: Request) -> str:
+    """Signed-in user if the token is valid, otherwise the client address.
+
+    The web app calls the API through its own server, so all its users share one address
+    and would share one bucket if the limit went by address alone.
+    """
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() == "bearer" and token:
+        payload = decode_token(token)
+        if payload and payload.get("sub"):
+            return f"user:{payload['sub']}"
+    return f"ip:{get_client_ip(request) or 'unknown'}"
+
+
+def _endpoint_type(request: Request) -> str:
+    path = request.url.path
+    if "/search" in path:
+        return "search"
+    if "/rag" in path:
+        return "rag"
+    if path.endswith("/documents") and request.method == "POST":
+        return "upload"
+    return "api_global"
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
-    """Middleware to apply rate limiting to all requests."""
-    
-    async def dispatch(self, request: Request, call_next):
-        """Apply rate limiting to the request."""
-        # Skip rate limiting for health checks and docs
-        if request.url.path in [
-            "/health/live",
-            "/health/ready",
-            "/health",
-            "/api/v1/health",
-            "/docs",
-            "/redoc",
-            "/openapi.json",
-            "/metrics",
-            "/",
-        ]:
+    """Apply per-user (or per-address) limits to every non-exempt request."""
+
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        if request.url.path in EXEMPT_PATHS:
             return await call_next(request)
-        
-        # Get client identifier
-        client_ip = get_client_ip(request)
-        user_id = None
-        
-        # Try to get user ID from token if authenticated
-        # Note: We can't easily get user here without full auth flow
-        # So we'll use IP-based rate limiting for now
-        # In production, you'd want to decode JWT token to get user_id
-        user_id = None
-        
-        # Use user_id if available, otherwise IP
-        identifier = user_id or client_ip or "anonymous"
-        
-        # Determine endpoint type
-        endpoint_type = "api_global"
-        if "/search" in request.url.path:
-            endpoint_type = "search"
-        elif "/rag" in request.url.path:
-            endpoint_type = "rag"
-        elif "/documents" in request.url.path and request.method == "POST":
-            endpoint_type = "upload"
-        
-        # Get tier (default to free, should be fetched from user/org in production)
-        tier = "free"
-        
+
+        # Only the check is guarded. An error raised by the endpoint must propagate:
+        # catching it here would run the request a second time.
         try:
-            # Check rate limit
             result = await check_rate_limit(
-                key=identifier,
-                endpoint_type=endpoint_type,
-                tier=tier,
+                key=_client_key(request),
+                endpoint_type=_endpoint_type(request),
             )
-            
-            # Add rate limit headers
-            response = await call_next(request)
-            response.headers["X-RateLimit-Limit"] = str(result.remaining + (1 if result.allowed else 0))
-            response.headers["X-RateLimit-Remaining"] = str(result.remaining)
-            response.headers["X-RateLimit-Reset"] = str(int(result.reset_at))
-            
-            return response
-            
-        except HTTPException as e:
-            if e.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
-                return JSONResponse(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    content=e.detail,
-                    headers={
-                        "Retry-After": str(e.detail.get("retry_after", 60)),
-                    },
-                )
-            raise
-        except Exception:
-            # If rate limiting fails, allow request (fail open)
-            return await call_next(request)
+        except HTTPException as exc:
+            detail: Any = exc.detail
+            limited = problem_response(
+                request,
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+                title="Rate Limited",
+                detail=detail["message"],
+                code="RATE_LIMITED",
+            )
+            limited.headers["Retry-After"] = str(detail["retry_after"])
+            return limited
 
-
+        response = await call_next(request)
+        response.headers["X-RateLimit-Limit"] = str(result.limit)
+        response.headers["X-RateLimit-Remaining"] = str(result.remaining)
+        response.headers["X-RateLimit-Reset"] = str(int(result.reset_at))
+        return response

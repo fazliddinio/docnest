@@ -27,8 +27,7 @@ export default function LandingPage() {
 
                     <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-slate-400">
                         <Link href="#features" className="hover:text-white transition-colors" scroll={true}>Features</Link>
-                        <Link href="#pricing" className="hover:text-white transition-colors" scroll={true}>Pricing</Link>
-                        <Link href="#about" className="hover:text-white transition-colors" scroll={true}>About</Link>
+                        <Link href="#demo" className="hover:text-white transition-colors" scroll={true}>Example</Link>
                     </nav>
 
                     <div className="flex items-center gap-4">
@@ -60,7 +59,7 @@ export default function LandingPage() {
                             className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-400 text-sm font-medium mb-8"
                         >
                             <span className="flex h-2 w-2 rounded-full bg-blue-400 animate-pulse" />
-                            New: AI-Powered Search 2.0
+                            Open-source RAG project
                         </motion.div>
 
                         <motion.h1
@@ -81,7 +80,7 @@ export default function LandingPage() {
                             transition={{ delay: 0.4 }}
                             className="text-lg text-slate-400 max-w-2xl mx-auto mb-10 leading-relaxed"
                         >
-                            DocNest uses advanced RAG technology to index your PDFs, Docs, and Spreadsheets, allowing you to search and chat with your enterprise data instantly.
+                            Upload PDFs, Word files, slides and spreadsheets, search them by meaning or by exact words, and ask questions that are answered with citations.
                         </motion.p>
 
                         <motion.div
@@ -92,12 +91,12 @@ export default function LandingPage() {
                         >
                             <Link href="/register">
                                 <Button size="lg" className="h-12 px-8 text-base bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 shadow-xl shadow-blue-500/20 hover:scale-105 transition-transform">
-                                    Start Free Trial <ArrowRight className="ml-2 h-4 w-4" />
+                                    Create an account <ArrowRight className="ml-2 h-4 w-4" />
                                 </Button>
                             </Link>
                             <Link href="#demo" scroll={true}>
                                 <Button size="lg" variant="outline" className="h-12 px-8 text-base border-white/10 bg-white/5 hover:bg-white/10 text-white hover:scale-105 transition-transform">
-                                    View Demo
+                                    See an example
                                 </Button>
                             </Link>
                         </motion.div>
@@ -113,9 +112,9 @@ export default function LandingPage() {
                             viewport={{ once: true }}
                             className="text-center mb-16"
                         >
-                            <h2 className="text-3xl font-bold mb-4">Everything you need to master your data</h2>
+                            <h2 className="text-3xl font-bold mb-4">What it does</h2>
                             <p className="text-slate-400 max-w-2xl mx-auto">
-                                Powerful features designed for modern teams who need quick access to information.
+                                The parts of the pipeline you can try in this app.
                             </p>
                         </motion.div>
 
@@ -155,18 +154,18 @@ export default function LandingPage() {
                             >
                                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 text-sm font-medium mb-6">
                                     <Zap className="h-4 w-4" />
-                                    Live Interaction
+                                    Example conversation
                                 </div>
-                                <h2 className="text-3xl lg:text-4xl font-bold mb-6">Experience the power of AI chat</h2>
+                                <h2 className="text-3xl lg:text-4xl font-bold mb-6">Ask your documents</h2>
                                 <p className="text-slate-400 text-lg leading-relaxed mb-8">
-                                    Don&apos;t just search for keywords. Have a conversation with your documents. Ask complex questions and get instant, cited answers from your entire knowledge base.
+                                    Ask in plain language, including follow-up questions. Answers come from your own files and point to the passages they rely on.
                                 </p>
                                 <ul className="space-y-4 mb-8">
                                     {[
-                                        'Instant answers from PDF, Docx, and TXT',
-                                        'Citations linking back to source material',
-                                        'Context-aware responses',
-                                        'Secure and private processing'
+                                        'Works with PDF, DOCX, PPTX, XLSX and TXT',
+                                        'Citations link back to the source passage',
+                                        'Follow-up questions are understood in context',
+                                        'Declines when the documents have no answer'
                                     ].map((item, i) => (
                                         <li key={i} className="flex items-center gap-3 text-slate-300">
                                             <div className="h-6 w-6 rounded-full bg-cyan-500/20 flex items-center justify-center text-cyan-400">
@@ -176,9 +175,11 @@ export default function LandingPage() {
                                         </li>
                                     ))}
                                 </ul>
-                                <Button size="lg" className="bg-white text-slate-900 hover:bg-slate-200">
-                                    Try the Demo
-                                </Button>
+                                <Link href="/register">
+                                    <Button size="lg">
+                                        Try it
+                                    </Button>
+                                </Link>
                             </motion.div>
                             <motion.div
                                 initial={{ opacity: 0, x: 50 }}
@@ -214,7 +215,7 @@ export default function LandingPage() {
                                                 </ul>
                                                 <div className="mt-3 flex gap-2">
                                                     <div className="px-2 py-1 rounded bg-slate-950 border border-white/10 text-xs text-slate-400 flex items-center gap-1">
-                                                        <FileText className="h-3 w-3" /> Q3_Report_Final.pdf (p. 14)
+                                                        <FileText className="h-3 w-3" /> example_q3_report.pdf (p. 14)
                                                     </div>
                                                 </div>
                                             </div>
@@ -233,143 +234,15 @@ export default function LandingPage() {
                     </div>
                 </section>
 
-                {/* Pricing Section */}
-                <section id="pricing" className="py-20 lg:py-32">
-                    <div className="container mx-auto px-4">
-                        <motion.div
-                            initial={{ opacity: 0, y: 20 }}
-                            whileInView={{ opacity: 1, y: 0 }}
-                            viewport={{ once: true }}
-                            className="text-center mb-16"
-                        >
-                            <h2 className="text-3xl font-bold mb-4">Simple, transparent pricing</h2>
-                            <p className="text-slate-400 max-w-2xl mx-auto">
-                                Start for free, upgrade as you grow. No hidden fees.
-                            </p>
-                        </motion.div>
-
-                        <div className="grid md:grid-cols-3 gap-8 max-w-6xl mx-auto">
-                            {/* Free Tier */}
-                            <motion.div
-                                initial={{ opacity: 0, y: 20 }}
-                                whileInView={{ opacity: 1, y: 0 }}
-                                viewport={{ once: true }}
-                                transition={{ delay: 0.1 }}
-                                className="glass p-8 rounded-2xl border border-white/5 hover:border-white/10 transition-all hover:translate-y-[-5px]"
-                            >
-                                <h3 className="text-xl font-semibold text-slate-300 mb-2">Free</h3>
-                                <div className="flex items-baseline gap-1 mb-6">
-                                    <span className="text-4xl font-bold text-white">$0</span>
-                                    <span className="text-slate-500">/month</span>
-                                </div>
-                                <p className="text-slate-400 text-sm mb-8">Perfect for individuals testing the waters.</p>
-                                <Button className="w-full bg-slate-800 hover:bg-slate-700 text-white mb-8">Get Started</Button>
-                                <ul className="space-y-4 text-sm text-slate-300">
-                                    <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-blue-500" /> 10 Documents</li>
-                                    <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-blue-500" /> 100MB Initial Storage</li>
-                                    <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-blue-500" /> Basic Search</li>
-                                </ul>
-                            </motion.div>
-
-                            {/* Pro Tier */}
-                            <motion.div
-                                initial={{ opacity: 0, y: 20 }}
-                                whileInView={{ opacity: 1, y: 0 }}
-                                viewport={{ once: true }}
-                                transition={{ delay: 0.2 }}
-                                className="glass p-8 rounded-2xl border border-blue-500/50 bg-blue-500/5 relative hover:translate-y-[-5px] transition-all"
-                            >
-                                <div className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-gradient-to-r from-blue-600 to-cyan-600 text-white text-xs font-bold px-3 py-1 rounded-full shadow-lg">
-                                    MOST POPULAR
-                                </div>
-                                <h3 className="text-xl font-semibold text-white mb-2">Pro</h3>
-                                <div className="flex items-baseline gap-1 mb-6">
-                                    <span className="text-4xl font-bold text-white">$29</span>
-                                    <span className="text-slate-500">/month</span>
-                                </div>
-                                <p className="text-slate-400 text-sm mb-8">For professionals and small teams.</p>
-                                <Button className="w-full bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 text-white mb-8 shadow-lg shadow-blue-500/20">Start Free Trial</Button>
-                                <ul className="space-y-4 text-sm text-slate-300">
-                                    <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-cyan-500" /> Unlimited Documents</li>
-                                    <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-cyan-500" /> 10GB Storage</li>
-                                    <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-cyan-500" /> Advanced RAG (GPT-4)</li>
-                                    <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-cyan-500" /> Priority Support</li>
-                                </ul>
-                            </motion.div>
-
-                            {/* Enterprise Tier */}
-                            <motion.div
-                                initial={{ opacity: 0, y: 20 }}
-                                whileInView={{ opacity: 1, y: 0 }}
-                                viewport={{ once: true }}
-                                transition={{ delay: 0.3 }}
-                                className="glass p-8 rounded-2xl border border-white/5 hover:border-white/10 transition-all hover:translate-y-[-5px]"
-                            >
-                                <h3 className="text-xl font-semibold text-slate-300 mb-2">Enterprise</h3>
-                                <div className="flex items-baseline gap-1 mb-6">
-                                    <span className="text-4xl font-bold text-white">Custom</span>
-                                </div>
-                                <p className="text-slate-400 text-sm mb-8">For large organizations with custom needs.</p>
-                                <Button variant="outline" className="w-full border-white/10 hover:bg-white/5 text-white mb-8">Contact Sales</Button>
-                                <ul className="space-y-4 text-sm text-slate-300">
-                                    <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-slate-500" /> Unlimited Everything</li>
-                                    <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-slate-500" /> VPC / On-premise</li>
-                                    <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-slate-500" /> SSO & SCIM</li>
-                                    <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-slate-500" /> Dedicated Success Manager</li>
-                                </ul>
-                            </motion.div>
-                        </div>
-                    </div>
-                </section>
-
-                {/* Integration/Trust Section */}
-                <section className="py-20 border-t border-white/5 bg-slate-900/50">
-                    <div className="container mx-auto px-4 text-center">
-                        <p className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-8">Trusted by forward-thinking teams</p>
-                        <div className="flex flex-wrap justify-center items-center gap-12 opacity-50 grayscale hover:grayscale-0 transition-all duration-500">
-                            {['Acme Corp', 'GlobalTech', 'Nebula', 'Trio', 'FoxRun'].map((brand) => (
-                                <span key={brand} className="text-xl font-bold text-slate-300">{brand}</span>
-                            ))}
-                        </div>
-                    </div>
-                </section>
             </main>
 
             {/* Footer */}
-            <footer className="py-12 border-t border-white/5 bg-slate-950">
-                <div className="container mx-auto px-4">
-                    <div className="grid md:grid-cols-4 gap-12 mb-12">
-                        <div className="col-span-2">
-                            <div className="flex items-center gap-2 mb-4">
-                                <div className="h-8 w-8 rounded-lg bg-blue-600 flex items-center justify-center">
-                                    <FileText className="h-5 w-5 text-white" />
-                                </div>
-                                <span className="text-xl font-bold text-white">DocNest</span>
-                            </div>
-                            <p className="text-slate-400 max-w-sm">
-                                Enterprise-grade document intelligence platform for teams that care about speed and accuracy.
-                            </p>
-                        </div>
-                        <div>
-                            <h4 className="font-semibold text-white mb-4">Product</h4>
-                            <ul className="space-y-3 text-sm text-slate-400">
-                                <li><Link href="#" className="hover:text-blue-400">Features</Link></li>
-                                <li><Link href="#" className="hover:text-blue-400">Pricing</Link></li>
-                                <li><Link href="#" className="hover:text-blue-400">API</Link></li>
-                            </ul>
-                        </div>
-                        <div>
-                            <h4 className="font-semibold text-white mb-4">Company</h4>
-                            <ul className="space-y-3 text-sm text-slate-400">
-                                <li><Link href="#" className="hover:text-blue-400">About</Link></li>
-                                <li><Link href="#" className="hover:text-blue-400">Blog</Link></li>
-                                <li><Link href="#" className="hover:text-blue-400">Careers</Link></li>
-                            </ul>
-                        </div>
-                    </div>
-                    <div className="pt-8 border-t border-white/5 text-center text-sm text-slate-500">
-                        © 2024 DocNest Inc. All rights reserved.
-                    </div>
+            <footer className="py-10 border-t border-white/5 bg-slate-950">
+                <div className="container mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-slate-500">
+                    <p>DocNest is a learning project, not a commercial service.</p>
+                    <a href="https://github.com/fazliddinio/docnest" className="hover:text-blue-400 transition-colors">
+                        Source code (MIT)
+                    </a>
                 </div>
             </footer>
         </div>
@@ -378,43 +251,43 @@ export default function LandingPage() {
 
 const features = [
     {
-        title: 'Smart Search',
-        description: 'Find exactly what you need with semantic search that understands context, not just keywords.',
+        title: 'Hybrid Search',
+        description: 'Vector search finds paraphrases, full-text search finds exact terms, and the two result lists are fused and reranked.',
         icon: Search,
         color: 'text-blue-400',
         bg: 'bg-blue-500/10'
     },
     {
-        title: 'Chat with Data',
-        description: 'Ask questions to your documents naturally and get instant, accurate answers with citations.',
+        title: 'Cited Answers',
+        description: 'Every citation is checked against the retrieved passages before an answer is shown.',
         icon: MessageSquare,
         color: 'text-purple-400',
         bg: 'bg-purple-500/10'
     },
     {
-        title: 'Enterprise Security',
-        description: 'Bank-grade encryption, SSO, and granular permission controls to keep your data safe.',
+        title: 'Organizations and Roles',
+        description: 'Each organization sees only its own documents. Members are viewers, members, admins or owners.',
         icon: Shield,
         color: 'text-emerald-400',
         bg: 'bg-emerald-500/10'
     },
     {
-        title: 'Instant Indexing',
-        description: 'Upload PDFs, Docs, and Spreadsheets. They are processed and ready to search in seconds.',
+        title: 'Background Ingestion',
+        description: 'PDF, DOCX, PPTX, XLSX and TXT files are parsed, chunked and indexed by a worker, with live status updates.',
         icon: Zap,
         color: 'text-amber-400',
         bg: 'bg-amber-500/10'
     },
     {
-        title: 'Custom Workflows',
-        description: 'Automate document processing with custom rules and integrations for your business logic.',
+        title: 'Says "I don\'t know"',
+        description: 'If the retrieved passages are not relevant enough to the question, DocNest declines instead of guessing.',
         icon: Layout,
         color: 'text-pink-400',
         bg: 'bg-pink-500/10'
     },
     {
-        title: 'Analytics Dashboard',
-        description: 'Track usage, search trends, and document engagement with detailed insights.',
+        title: 'Evaluation Built In',
+        description: 'A set of questions with known answers measures retrieval, refusals and citations after every change.',
         icon: CheckCircle2,
         color: 'text-cyan-400',
         bg: 'bg-cyan-500/10'

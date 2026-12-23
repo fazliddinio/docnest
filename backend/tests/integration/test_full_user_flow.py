@@ -1,14 +1,14 @@
 """Integration tests for complete user flows."""
 
-import pytest
-from httpx import AsyncClient
 from uuid import uuid4
 
+import pytest
 from app.models.organization import Organization
 from app.models.user import User
-from app.models.document import Document, DocStatus
+from httpx import AsyncClient
 
 
+@pytest.mark.integration
 @pytest.mark.asyncio
 async def test_complete_user_registration_and_login_flow(
     client: AsyncClient,
@@ -21,7 +21,7 @@ async def test_complete_user_registration_and_login_flow(
         json=user_data,
     )
     assert register_response.status_code == 201
-    
+
     # Login
     login_response = await client.post(
         "/api/v1/auth/login",
@@ -31,9 +31,9 @@ async def test_complete_user_registration_and_login_flow(
         },
     )
     assert login_response.status_code == 200
-    token_data = login_response.json()["data"]
+    token_data = login_response.json()["data"]["tokens"]
     assert "access_token" in token_data
-    
+
     # Access protected endpoint
     headers = {"Authorization": f"Bearer {token_data['access_token']}"}
     me_response = await client.get(
@@ -41,10 +41,11 @@ async def test_complete_user_registration_and_login_flow(
         headers=headers,
     )
     assert me_response.status_code == 200
-    user_info = me_response.json()["data"]
+    user_info = me_response.json()["data"]["user"]
     assert user_info["email"] == user_data["email"]
 
 
+@pytest.mark.integration
 @pytest.mark.asyncio
 async def test_complete_document_lifecycle(
     auth_client: AsyncClient,
@@ -61,13 +62,13 @@ async def test_complete_document_lifecycle(
     assert upload_response.status_code == 201
     doc_data = upload_response.json()["data"]
     doc_id = doc_data["id"]
-    
+
     # Get document details
     get_response = await auth_client.get(
         f"/api/v1/organizations/{test_org.id}/documents/{doc_id}",
     )
     assert get_response.status_code == 200
-    
+
     # List documents
     list_response = await auth_client.get(
         f"/api/v1/organizations/{test_org.id}/documents",
@@ -75,7 +76,7 @@ async def test_complete_document_lifecycle(
     assert list_response.status_code == 200
     documents = list_response.json()["data"]["items"]
     assert len(documents) >= 1
-    
+
     # Delete document
     delete_response = await auth_client.delete(
         f"/api/v1/organizations/{test_org.id}/documents/{doc_id}",
@@ -83,6 +84,7 @@ async def test_complete_document_lifecycle(
     assert delete_response.status_code == 200
 
 
+@pytest.mark.integration
 @pytest.mark.asyncio
 async def test_organization_management_flow(
     auth_client: AsyncClient,
@@ -100,13 +102,13 @@ async def test_organization_management_flow(
     assert create_response.status_code == 201
     org_data = create_response.json()["data"]
     org_id = org_data["id"]
-    
+
     # Get organization
     get_response = await auth_client.get(
         f"/api/v1/organizations/{org_id}",
     )
     assert get_response.status_code == 200
-    
+
     # List organizations
     list_response = await auth_client.get(
         "/api/v1/organizations",
@@ -114,4 +116,3 @@ async def test_organization_management_flow(
     assert list_response.status_code == 200
     orgs = list_response.json()["data"]
     assert len(orgs) >= 1
-

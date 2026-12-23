@@ -1,13 +1,15 @@
 """Health check endpoints."""
 
+import asyncio
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
+import redis.asyncio as redis
 from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-import redis.asyncio as redis
 
+from app import __version__
 from app.core.config import settings
 from app.core.database import get_db
 from app.schemas.common import BaseSchema
@@ -17,14 +19,14 @@ router = APIRouter()
 
 class ServiceHealth(BaseSchema):
     """Individual service health status."""
-    
+
     status: str
     latency_ms: int
 
 
 class HealthResponse(BaseSchema):
     """Health check response."""
-    
+
     status: str
     timestamp: datetime
     version: str
@@ -48,7 +50,7 @@ async def check_redis() -> ServiceHealth:
     try:
         client = redis.from_url(settings.redis_url)
         await client.ping()
-        await client.close()
+        await client.aclose()
         latency = int((time.time() - start) * 1000)
         return ServiceHealth(status="healthy", latency_ms=latency)
     except Exception:
@@ -68,6 +70,7 @@ async def check_qdrant() -> ServiceHealth:
                 url=settings.qdrant_url,
                 api_key=settings.qdrant_api_key,
                 timeout=5,
+                check_compatibility=False,
             )
             client.get_collections()
 
@@ -98,71 +101,36 @@ async def check_s3() -> ServiceHealth:
         return ServiceHealth(status="unhealthy", latency_ms=0)
 
 
-async def check_openai() -> ServiceHealth:
-    """Check OpenAI API health."""
-    start = time.time()
-    try:
-        from openai import AsyncOpenAI
-        client = AsyncOpenAI(
-            api_key=settings.openai_api_key,
-            base_url=settings.openai_base_url,
-            timeout=5.0,
-        )
-        # Simple check - try to get models list (lightweight)
-        await client.models.list()
-        latency = int((time.time() - start) * 1000)
-        return ServiceHealth(status="healthy", latency_ms=latency)
-    except Exception:
-        return ServiceHealth(status="unhealthy", latency_ms=0)
+def check_openai() -> ServiceHealth:
+    """Report whether an LLM key is configured, without calling the provider.
+
+    This endpoint is public, so it must not trigger outbound (billable) requests.
+    """
+    return ServiceHealth(
+        status="healthy" if settings.openai_api_key else "not_configured", latency_ms=0
+    )
 
 
 @router.get("/health", response_model=HealthResponse)
 async def health_check(
     db: AsyncSession = Depends(get_db),
 ) -> HealthResponse:
-    """Check health of all services.
-    
-    Returns:
-        Health status of all dependent services.
-    """
-    # Check all services in parallel
-    import asyncio
-    postgres_health, redis_health, qdrant_health, s3_health, openai_health = await asyncio.gather(
-        check_postgres(db),
-        check_redis(),
-        check_qdrant(),
-        check_s3(),
-        check_openai(),
-        return_exceptions=True,
+    """Check health of all services."""
+    database, redis_health, qdrant, storage = await asyncio.gather(
+        check_postgres(db), check_redis(), check_qdrant(), check_s3()
     )
-    
-    # Handle exceptions
-    if isinstance(postgres_health, Exception):
-        postgres_health = ServiceHealth(status="unhealthy", latency_ms=0)
-    if isinstance(redis_health, Exception):
-        redis_health = ServiceHealth(status="unhealthy", latency_ms=0)
-    if isinstance(qdrant_health, Exception):
-        qdrant_health = ServiceHealth(status="unhealthy", latency_ms=0)
-    if isinstance(s3_health, Exception):
-        s3_health = ServiceHealth(status="unhealthy", latency_ms=0)
-    if isinstance(openai_health, Exception):
-        openai_health = ServiceHealth(status="unhealthy", latency_ms=0)
-    
     services = {
-        "database": postgres_health,
+        "database": database,
         "redis": redis_health,
-        "qdrant": qdrant_health,
-        "storage": s3_health,
-        "openai": openai_health,
+        "qdrant": qdrant,
+        "storage": storage,
+        "openai": check_openai(),
     }
-    
-    # Overall status is healthy only if all services are healthy
-    all_healthy = all(s.status == "healthy" for s in services.values())
-    overall_status = "healthy" if all_healthy else "degraded"
-    
+    degraded = any(s.status == "unhealthy" for s in services.values())
+
     return HealthResponse(
-        status=overall_status,
-        timestamp=datetime.now(timezone.utc),
-        version="0.1.0",
+        status="degraded" if degraded else "healthy",
+        timestamp=datetime.now(UTC),
+        version=__version__,
         services=services,
     )

@@ -1,0 +1,25 @@
+INFORMATION SECURITY POLICY
+
+Effective Date: March 1, 2024
+Owner: Chief Information Security Officer
+
+1. PURPOSE
+This policy defines minimum security controls for all DocNest employees,
+contractors, and systems processing customer data.
+
+2. ACCESS CONTROL
+All production systems require role-based access control (RBAC).
+Privileged access must be reviewed quarterly.
+
+3. INCIDENT RESPONSE
+Security incidents must be reported to security@internal within 24 hours
+of detection. The Security Operations Center maintains a 15-minute
+initial-response SLA for severity-1 incidents.
+
+4. DATA CLASSIFICATION
+Customer documents are classified as Confidential. Encryption at rest
+(AES-256) and in transit (TLS 1.2+) is mandatory.
+
+5. VENDOR MANAGEMENT
+Third-party vendors with data access must complete a security questionnaire
+annually and maintain SOC 2 Type II certification.

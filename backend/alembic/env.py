@@ -4,34 +4,33 @@ import asyncio
 from logging.config import fileConfig
 
 from alembic import context
+from app.core.config import settings
+from app.core.database import Base
+from app.models.document import (  # noqa: F401
+    Document,
+    DocumentChunk,
+    DocumentIndexJob,
+    DocumentPage,
+)
+from app.models.logs import AuditLog, RAGLog, SearchLog  # noqa: F401
+from app.models.organization import Organization, OrganizationMembership  # noqa: F401
+from app.models.subscription import (  # noqa: F401
+    OrganizationSubscription,
+    OrganizationUsage,
+    Plan,
+)
+
+# Import all models to ensure they're registered with Base
+from app.models.user import RefreshToken, User  # noqa: F401
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
-
-from app.core.config import settings
-from app.core.database import Base
-
-# Import all models to ensure they're registered with Base
-from app.models.user import User, RefreshToken  # noqa: F401
-from app.models.organization import Organization, OrganizationMembership  # noqa: F401
-from app.models.document import (  # noqa: F401
-    Document,
-    DocumentPage,
-    DocumentChunk,
-    DocumentIndexJob,
-)
-from app.models.subscription import (  # noqa: F401
-    Plan,
-    OrganizationSubscription,
-    OrganizationUsage,
-)
-from app.models.logs import SearchLog, RAGLog, AuditLog  # noqa: F401
 
 # Alembic Config object
 config = context.config
 
 # Override sqlalchemy.url with settings
-config.set_main_option("sqlalchemy.url", settings.database_url.replace("+asyncpg", ""))
+config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
 
 # Configure logging
 if config.config_file_name is not None:
@@ -43,7 +42,7 @@ target_metadata = Base.metadata
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode.
-    
+
     This configures the context with just a URL and not an Engine.
     """
     url = config.get_main_option("sqlalchemy.url")

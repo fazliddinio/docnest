@@ -11,9 +11,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import apiClient from '@/lib/api-client';
 import { useAuthStore } from '@/lib/store';
-import { ApiResponse, AuthResponse } from '@/lib/types';
+import { reportClientError } from '@/lib/observability';
 
 const registerSchema = z.object({
     email: z.string().email('Invalid email address'),
@@ -55,38 +54,33 @@ export default function RegisterPage() {
         setIsLoading(true);
 
         try {
-            const response = await apiClient.post<ApiResponse<AuthResponse>>('/auth/register', {
-                email: data.email,
-                name: data.name,
-                password: data.password,
-                organization_name: data.organization_name,
+            const response = await fetch('/api/auth/register', {
+                method: 'POST',
+                credentials: 'include',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    email: data.email,
+                    name: data.name,
+                    password: data.password,
+                    organization_name: data.organization_name,
+                }),
             });
 
-            const { user, organization, tokens } = response.data.data;
-            setAuth(user, [organization], tokens);
+            const payload = await response.json();
+
+            if (!response.ok) {
+                const fieldErrors = Object.values<string>(payload?.errors ?? {});
+                setError(fieldErrors.join(' ') || payload?.detail || 'Registration failed');
+                return;
+            }
+
+            const { user, organization } = payload.data;
+            setAuth(user, [organization]);
             router.push('/dashboard');
         } catch (err: any) {
             console.error('Registration error details:', err);
-            const errorData = err.response?.data;
-            const errorMessage = errorData?.error?.message;
-            const errorDetails = errorData?.error?.details;
-
-            if (errorMessage) {
-                if (errorMessage === 'Validation error' && errorDetails) {
-                    // Flatten validation errors if they exist
-                    const details = Object.entries(errorDetails)
-                        .map(([field, msg]) => `${field}: ${msg}`)
-                        .join(', ');
-                    setError(`Validation error: ${details}`);
-                } else {
-                    setError(errorMessage);
-                }
-            } else if (err.message) {
-                // Fallback for network errors (e.g. "Network Error")
-                setError(err.message);
-            } else {
-                setError('Registration failed. Please check your connection and try again.');
-            }
+            reportClientError(err, { surface: 'register' });
+            setError('Registration failed. Please check your connection and try again.');
         } finally {
             setIsLoading(false);
         }

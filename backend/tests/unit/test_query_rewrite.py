@@ -1,7 +1,6 @@
 """Unit tests for query rewriting."""
 
 import pytest
-
 from app.services import query_rewrite as qr_module
 from app.services.query_rewrite import QueryRewriteService
 

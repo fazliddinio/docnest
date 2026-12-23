@@ -4,10 +4,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
-from httpx import AsyncClient
-
 from app.core.security import create_access_token
 from app.models.document import DocumentChunk
+from httpx import AsyncClient
 
 
 @pytest.mark.asyncio
@@ -47,7 +46,7 @@ async def test_search_with_foreign_doc_filter_does_not_leak_chunks(
     foreign_chunk_id = uuid4()
 
     with patch("app.services.search.qdrant_service") as mock_qdrant:
-        mock_qdrant.search = MagicMock(
+        mock_qdrant.search = AsyncMock(
             return_value=[
                 MagicMock(chunk_id=foreign_chunk_id, score=0.99, payload={}),
             ]

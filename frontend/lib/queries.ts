@@ -6,6 +6,7 @@ import {
     ApiResponse,
     PaginatedResponse,
     Document,
+    DocumentDetail,
     DocumentListItem,
     SearchResponse,
     RAGResponse,
@@ -19,14 +20,19 @@ import {
 } from '@/lib/types';
 
 // Auth queries
-export function useMe() {
+export function useMe(enabled = true) {
     return useQuery({
         queryKey: ['me'],
         queryFn: async () => {
-            const { data } = await apiClient.get<ApiResponse<MeResponse>>('/auth/me');
-            return data.data;
+            const response = await fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' });
+            if (!response.ok) {
+                throw new Error('Not authenticated');
+            }
+            const payload = await response.json();
+            return payload.data as MeResponse;
         },
         retry: false,
+        enabled,
     });
 }
 
@@ -115,7 +121,9 @@ export function useDocument(orgId: string, docId: string) {
     return useQuery({
         queryKey: ['document', orgId, docId],
         queryFn: async () => {
-            const { data } = await apiClient.get<ApiResponse<Document>>(`/organizations/${orgId}/documents/${docId}`);
+            const { data } = await apiClient.get<ApiResponse<DocumentDetail>>(
+                `/organizations/${orgId}/documents/${docId}`,
+            );
             return data.data;
         },
         enabled: !!orgId && !!docId,
@@ -127,7 +135,15 @@ export function useUploadDocument(orgId: string) {
     const queryClient = useQueryClient();
 
     return useMutation({
-        mutationFn: async ({ file, category }: { file: File; category?: string }) => {
+        mutationFn: async ({
+            file,
+            category,
+            onProgress,
+        }: {
+            file: File;
+            category?: string;
+            onProgress?: (percent: number) => void;
+        }) => {
             const formData = new FormData();
             formData.append('file', file);
             if (category) formData.append('category', category);
@@ -135,7 +151,12 @@ export function useUploadDocument(orgId: string) {
             const { data } = await apiClient.post<ApiResponse<Document>>(
                 `/organizations/${orgId}/documents`,
                 formData,
-                { headers: { 'Content-Type': 'multipart/form-data' } }
+                {
+                    onUploadProgress: (event) => {
+                        if (!event.total) return;
+                        onProgress?.(Math.round((event.loaded / event.total) * 100));
+                    },
+                },
             );
             return data.data;
         },

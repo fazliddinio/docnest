@@ -4,25 +4,39 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
 from app.core.config import settings
 from app.core.tracing import get_trace_id
 
+if TYPE_CHECKING:
+    from structlog.typing import EventDict
+
 _REDACT_PATTERNS = (
-    (re.compile(r"(?i)(api[_-]?key|secret|password|authorization|bearer)\s*[:=]\s*\S+"), r"\1=[REDACTED]"),
+    (
+        re.compile(r"(?i)(api[_-]?key|secret|password|authorization|bearer)\s*[:=]\s*\S+"),
+        r"\1=[REDACTED]",
+    ),
     (re.compile(r"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"), "[REDACTED_JWT]"),
     (re.compile(r"sk-[A-Za-z0-9]{20,}"), "[REDACTED_KEY]"),
 )
 
 
-def _redact_event(_, __, event_dict: dict[str, Any]) -> dict[str, Any]:
+def _redact_event(_: Any, __: str, event_dict: EventDict) -> EventDict:
     """Strip secrets and truncate sensitive large fields."""
     for key in list(event_dict.keys()):
         value = event_dict[key]
-        if key in {"question", "answer", "prompt", "content", "text", "answer_text", "question_text"}:
+        if key in {
+            "question",
+            "answer",
+            "prompt",
+            "content",
+            "text",
+            "answer_text",
+            "question_text",
+        }:
             if isinstance(value, str):
                 event_dict[f"{key}_len"] = len(value)
                 event_dict[f"{key}_hash"] = str(hash(value))[:12]
@@ -36,7 +50,7 @@ def _redact_event(_, __, event_dict: dict[str, Any]) -> dict[str, Any]:
     return event_dict
 
 
-def _add_context(_, __, event_dict: dict[str, Any]) -> dict[str, Any]:
+def _add_context(_: Any, __: str, event_dict: EventDict) -> EventDict:
     from structlog.contextvars import get_contextvars
 
     ctx = get_contextvars()
@@ -87,9 +101,7 @@ def bind_request_context(
         "request_id": request_id,
     }
     structlog.contextvars.clear_contextvars()
-    structlog.contextvars.bind_contextvars(
-        **{k: v for k, v in fields.items() if v is not None}
-    )
+    structlog.contextvars.bind_contextvars(**{k: v for k, v in fields.items() if v is not None})
 
 
 def get_logger(name: str | None = None) -> structlog.stdlib.BoundLogger:

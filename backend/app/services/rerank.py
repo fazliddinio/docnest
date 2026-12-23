@@ -5,11 +5,13 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import replace
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 import httpx
 
 from app.core.config import settings
+from app.services.text import content_tokens
 
 if TYPE_CHECKING:
     from app.services.search import SearchResultItem
@@ -39,14 +41,12 @@ class NoOpReranker(BaseReranker):
 
 
 class LexicalReranker(BaseReranker):
-    """Lightweight token-overlap reranker (offline-safe, no extra deps)."""
+    """Term-coverage reranker: no model, no API call, works offline.
 
-    _STOPWORDS = {
-        "the", "a", "an", "is", "are", "was", "were", "be", "been", "what",
-        "when", "where", "who", "why", "how", "does", "do", "did", "for",
-        "in", "on", "at", "by", "with", "and", "or", "but", "to", "of",
-        "this", "that", "our", "any", "some", "all",
-    }
+    The score is comparable with `rag_min_relevance_score`: it starts from the better of
+    "share of query terms present in the chunk" and the vector similarity (both 0-1), then
+    adds small bonuses for adjacent query terms and a section heading.
+    """
 
     async def rerank(
         self,
@@ -54,45 +54,28 @@ class LexicalReranker(BaseReranker):
         candidates: list[SearchResultItem],
         top_k: int,
     ) -> list[SearchResultItem]:
-        query_tokens = {
-            t.lower()
-            for t in query.split()
-            if len(t) > 2 and t.lower() not in self._STOPWORDS
-        }
-        query_lc = query.lower()
-        if not query_tokens:
+        terms = list(dict.fromkeys(content_tokens(query)))
+        if not terms:
             return candidates[:top_k]
+        bigrams = list(pairwise(terms))
 
-        scored: list[tuple[float, SearchResultItem]] = []
+        scored: list[SearchResultItem] = []
         for item in candidates:
-            text = item.text.lower()
-            overlap = sum(1 for t in query_tokens if t in text)
-            phrase_bonus = 0.0
-            if len(query_tokens) >= 2:
-                # Boost when multi-word query fragments appear verbatim
-                words = query_lc.split()
-                for i in range(len(words) - 1):
-                    bigram = f"{words[i]} {words[i + 1]}"
-                    if len(bigram) > 5 and bigram in text:
-                        phrase_bonus += 2.0
-            heading_bonus = 1.0 if item.section_heading else 0.0
-            keyword_component = (item.keyword_score or 0.0) * 5.0
-            semantic_component = (item.semantic_score or 0.0) * 0.5
+            tokens = content_tokens(item.text)
+            present = set(tokens)
+            adjacent = set(pairwise(tokens))
+            coverage = sum(term in present for term in terms) / len(terms)
+            phrases = sum(b in adjacent for b in bigrams) / len(bigrams) if bigrams else 0.0
             score = (
-                overlap * 2.0
-                + phrase_bonus
-                + heading_bonus
-                + keyword_component
-                + semantic_component
-                + item.score * 0.01
+                max(coverage, item.semantic_score or 0.0)
+                + 0.2 * phrases
+                + (0.05 if item.section_heading and coverage else 0.0)
+                + 0.01 * item.score  # keep the fused order for ties
             )
-            scored.append((score, item))
+            scored.append(replace(item, score=score))
 
-        scored.sort(key=lambda x: x[0], reverse=True)
-        results: list[SearchResultItem] = []
-        for score, item in scored[:top_k]:
-            results.append(replace(item, score=score))
-        return results
+        scored.sort(key=lambda item: item.score, reverse=True)
+        return scored[:top_k]
 
 
 class CohereReranker(BaseReranker):

@@ -1,9 +1,9 @@
-"""Kubernetes liveness/readiness probe endpoints."""
+"""Liveness and readiness endpoints."""
 
-from datetime import datetime, timezone
+import asyncio
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Response, status
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.health import check_postgres, check_qdrant, check_redis
@@ -26,8 +26,8 @@ class ReadyResponse(BaseSchema):
 
 @router.get("/health/live", response_model=LiveResponse)
 async def liveness() -> LiveResponse:
-    """Process is alive (k8s livenessProbe)."""
-    return LiveResponse(status="alive", timestamp=datetime.now(timezone.utc))
+    """Process is alive (liveness)."""
+    return LiveResponse(status="alive", timestamp=datetime.now(UTC))
 
 
 @router.get("/health/ready", response_model=ReadyResponse)
@@ -35,26 +35,15 @@ async def readiness(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ) -> ReadyResponse:
-    """Critical dependencies reachable (k8s readinessProbe)."""
-    import asyncio
-
-    postgres, redis_h, qdrant_h = await asyncio.gather(
-        check_postgres(db),
-        check_redis(),
-        check_qdrant(),
-        return_exceptions=True,
+    """Critical dependencies reachable (readiness)."""
+    postgres, redis_health, qdrant = await asyncio.gather(
+        check_postgres(db), check_redis(), check_qdrant()
     )
-
-    checks: dict[str, str] = {}
-    for name, result in (
-        ("database", postgres),
-        ("redis", redis_h),
-        ("qdrant", qdrant_h),
-    ):
-        if isinstance(result, Exception):
-            checks[name] = "unhealthy"
-        else:
-            checks[name] = result.status
+    checks = {
+        "database": postgres.status,
+        "redis": redis_health.status,
+        "qdrant": qdrant.status,
+    }
 
     ready = all(v == "healthy" for v in checks.values())
     if not ready:
@@ -62,6 +51,6 @@ async def readiness(
 
     return ReadyResponse(
         status="ready" if ready else "not_ready",
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
         checks=checks,
     )

@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useAuthStore } from '@/lib/store';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Bell, User, CreditCard, Shield } from 'lucide-react';
+import { User, Shield } from 'lucide-react';
 import { useToast } from '@/components/ui/use-toast';
 import { useUpdateProfile, useChangePassword } from '@/lib/queries';
 import { Loader2 } from 'lucide-react';
@@ -104,7 +104,7 @@ export default function SettingsPage() {
         <div className="space-y-6">
             <div>
                 <h1 className="text-2xl font-bold text-white tracking-tight">Settings</h1>
-                <p className="text-slate-400">Manage your account settings and preferences.</p>
+                <p className="text-slate-400">Manage your profile and password.</p>
             </div>
 
             <Tabs defaultValue="profile" className="flex flex-col md:flex-row gap-6">
@@ -117,25 +117,11 @@ export default function SettingsPage() {
                         Profile
                     </TabsTrigger>
                     <TabsTrigger
-                        value="notifications"
-                        className="w-full justify-start px-4 py-3 data-[state=active]:bg-slate-800 data-[state=active]:text-white text-slate-400 hover:text-white"
-                    >
-                        <Bell className="mr-2 h-4 w-4" />
-                        Notifications
-                    </TabsTrigger>
-                    <TabsTrigger
                         value="security"
                         className="w-full justify-start px-4 py-3 data-[state=active]:bg-slate-800 data-[state=active]:text-white text-slate-400 hover:text-white"
                     >
                         <Shield className="mr-2 h-4 w-4" />
                         Security
-                    </TabsTrigger>
-                    <TabsTrigger
-                        value="billing"
-                        className="w-full justify-start px-4 py-3 data-[state=active]:bg-slate-800 data-[state=active]:text-white text-slate-400 hover:text-white"
-                    >
-                        <CreditCard className="mr-2 h-4 w-4" />
-                        Billing
                     </TabsTrigger>
                 </TabsList>
 
@@ -179,131 +165,6 @@ export default function SettingsPage() {
                                         </Button>
                                     </div>
                                 </form>
-                            </CardContent>
-                        </Card>
-                    </TabsContent>
-
-                    <TabsContent value="billing" className="mt-0">
-                        <Card className="glass border-white/5 bg-slate-900/40">
-                            <CardHeader>
-                                <CardTitle className="text-white">Plan & Billing</CardTitle>
-                                <CardDescription>Manage your subscription.</CardDescription>
-                            </CardHeader>
-                            <CardContent className="space-y-6">
-                                <div className="p-4 rounded-lg bg-blue-500/10 border border-blue-500/20 flex justify-between items-center">
-                                    <div>
-                                        <h4 className="font-semibold text-white">Pro Plan (Trial)</h4>
-                                        <p className="text-sm text-slate-400">12 days remaining</p>
-                                    </div>
-                                    <Button variant="outline" className="border-blue-500/30 text-blue-400 hover:bg-blue-500/10">
-                                        Upgrade
-                                    </Button>
-                                </div>
-
-                                {/* Payment Methods */}
-                                <div className="space-y-3">
-                                    <h4 className="text-sm font-medium text-white">Payment Method</h4>
-                                    <div className="p-4 rounded-lg bg-slate-800/50 border border-slate-700 flex items-center justify-between">
-                                        <div className="flex items-center gap-3">
-                                            <div className="w-12 h-8 rounded bg-gradient-to-r from-blue-600 to-blue-400 flex items-center justify-center">
-                                                <CreditCard className="h-4 w-4 text-white" />
-                                            </div>
-                                            <div>
-                                                <p className="text-sm font-medium text-white">•••• •••• •••• 4242</p>
-                                                <p className="text-xs text-slate-400">Expires 12/25</p>
-                                            </div>
-                                        </div>
-                                        <Button variant="ghost" size="sm" className="text-slate-400 hover:text-white">
-                                            Update
-                                        </Button>
-                                    </div>
-                                    <Button variant="outline" className="w-full border-dashed border-slate-700 text-slate-400 hover:text-white hover:border-slate-600">
-                                        + Add Payment Method
-                                    </Button>
-                                </div>
-
-                                {/* Billing History */}
-                                <div className="space-y-3">
-                                    <h4 className="text-sm font-medium text-white">Billing History</h4>
-                                    <div className="space-y-2">
-                                        <div className="flex items-center justify-between p-3 rounded-lg bg-slate-800/30">
-                                            <div>
-                                                <p className="text-sm text-white">Pro Plan - Monthly</p>
-                                                <p className="text-xs text-slate-400">Dec 1, 2024</p>
-                                            </div>
-                                            <div className="text-right">
-                                                <p className="text-sm font-medium text-white">$29.00</p>
-                                                <p className="text-xs text-emerald-400">Paid</p>
-                                            </div>
-                                        </div>
-                                        <div className="flex items-center justify-between p-3 rounded-lg bg-slate-800/30">
-                                            <div>
-                                                <p className="text-sm text-white">Pro Plan - Monthly</p>
-                                                <p className="text-xs text-slate-400">Nov 1, 2024</p>
-                                            </div>
-                                            <div className="text-right">
-                                                <p className="text-sm font-medium text-white">$29.00</p>
-                                                <p className="text-xs text-emerald-400">Paid</p>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </CardContent>
-                        </Card>
-                    </TabsContent>
-
-                    <TabsContent value="notifications" className="mt-0">
-                        <Card className="glass border-white/5 bg-slate-900/40">
-                            <CardHeader>
-                                <CardTitle className="text-white">Notifications</CardTitle>
-                                <CardDescription>Choose what you want to be notified about.</CardDescription>
-                            </CardHeader>
-                            <CardContent className="space-y-6">
-                                <div className="space-y-4">
-                                    <h4 className="text-sm font-medium text-white">Email Notifications</h4>
-                                    <div className="space-y-3">
-                                        <label className="flex items-center justify-between p-3 rounded-lg bg-slate-800/50 hover:bg-slate-800 transition-colors cursor-pointer">
-                                            <div>
-                                                <p className="text-sm font-medium text-white">Document Processing</p>
-                                                <p className="text-xs text-slate-400">Get notified when documents finish processing</p>
-                                            </div>
-                                            <input type="checkbox" defaultChecked className="w-4 h-4 rounded border-slate-600 bg-slate-800 text-blue-600 focus:ring-blue-600" />
-                                        </label>
-                                        <label className="flex items-center justify-between p-3 rounded-lg bg-slate-800/50 hover:bg-slate-800 transition-colors cursor-pointer">
-                                            <div>
-                                                <p className="text-sm font-medium text-white">Team Updates</p>
-                                                <p className="text-xs text-slate-400">New members, role changes, etc.</p>
-                                            </div>
-                                            <input type="checkbox" defaultChecked className="w-4 h-4 rounded border-slate-600 bg-slate-800 text-blue-600 focus:ring-blue-600" />
-                                        </label>
-                                        <label className="flex items-center justify-between p-3 rounded-lg bg-slate-800/50 hover:bg-slate-800 transition-colors cursor-pointer">
-                                            <div>
-                                                <p className="text-sm font-medium text-white">Usage Alerts</p>
-                                                <p className="text-xs text-slate-400">Approaching quota limits</p>
-                                            </div>
-                                            <input type="checkbox" defaultChecked className="w-4 h-4 rounded border-slate-600 bg-slate-800 text-blue-600 focus:ring-blue-600" />
-                                        </label>
-                                        <label className="flex items-center justify-between p-3 rounded-lg bg-slate-800/50 hover:bg-slate-800 transition-colors cursor-pointer">
-                                            <div>
-                                                <p className="text-sm font-medium text-white">Weekly Digest</p>
-                                                <p className="text-xs text-slate-400">Summary of activity and insights</p>
-                                            </div>
-                                            <input type="checkbox" className="w-4 h-4 rounded border-slate-600 bg-slate-800 text-blue-600 focus:ring-blue-600" />
-                                        </label>
-                                        <label className="flex items-center justify-between p-3 rounded-lg bg-slate-800/50 hover:bg-slate-800 transition-colors cursor-pointer">
-                                            <div>
-                                                <p className="text-sm font-medium text-white">Product Updates</p>
-                                                <p className="text-xs text-slate-400">New features and improvements</p>
-                                            </div>
-                                            <input type="checkbox" className="w-4 h-4 rounded border-slate-600 bg-slate-800 text-blue-600 focus:ring-blue-600" />
-                                        </label>
-                                    </div>
-                                </div>
-                                <div className="pt-4">
-                                    <Button className="bg-blue-600 hover:bg-blue-700">
-                                        Save Preferences
-                                    </Button>
-                                </div>
                             </CardContent>
                         </Card>
                     </TabsContent>

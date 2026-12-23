@@ -25,6 +25,19 @@ describe('ErrorHandler', () => {
       expect(result.details).toEqual({ field: 'email' });
     });
 
+    it('should parse an RFC 7807 problem response', () => {
+      const result = ErrorHandler.parseError({
+        response: {
+          headers: { 'retry-after': '30' },
+          data: { title: 'Rate Limited', status: 429, detail: 'Slow down', code: 'RATE_LIMITED' },
+        },
+      });
+
+      expect(result.code).toBe('RATE_LIMITED');
+      expect(result.message).toBe('Slow down');
+      expect(result.retry_after).toBe(30);
+    });
+
     it('should parse network error', () => {
       const error = {
         message: 'Network request failed',

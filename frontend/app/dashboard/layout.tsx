@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import {
+    LayoutDashboard,
     FileText,
     Search,
     Settings,
@@ -21,11 +22,12 @@ import { cn } from '@/lib/utils';
 import { OrgSelector } from '@/components/dashboard/org-selector';
 
 const navItems = [
-    { href: '/dashboard', label: 'Overview', icon: FileText },
+    { href: '/dashboard', label: 'Overview', icon: LayoutDashboard },
     { href: '/dashboard/documents', label: 'Documents', icon: FileText },
-    { href: '/dashboard/search', label: 'Search & Ask', icon: Search },
+    { href: '/dashboard/search', label: 'Search', icon: Search },
+    { href: '/dashboard/ask', label: 'Ask AI', icon: Sparkles },
     { href: '/dashboard/team', label: 'Team', icon: Users },
-    { href: '/dashboard/billing', label: 'Usage & Billing', icon: CreditCard },
+    { href: '/dashboard/billing', label: 'Usage', icon: CreditCard },
     { href: '/dashboard/settings', label: 'Settings', icon: Settings },
 ];
 
@@ -33,7 +35,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     const router = useRouter();
     const pathname = usePathname();
     const { user, currentOrg, isAuthenticated, logout, _hasRehydrated } = useAuthStore();
-    const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+    // Sidebar is collapsed by default on mobile (lg breakpoint = 1024px).
+    const [isSidebarOpen, setIsSidebarOpen] = useState(() => {
+        if (typeof window === 'undefined') return true;
+        return window.innerWidth >= 1024;
+    });
+
+    // Auto-close sidebar on route change for mobile users.
+    useEffect(() => {
+        if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+            setIsSidebarOpen(false);
+        }
+    }, [pathname]);
 
     useEffect(() => {
         if (_hasRehydrated && !isAuthenticated) {
@@ -180,6 +193,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                                 variant="ghost"
                                 size="icon"
                                 onClick={handleLogout}
+                                aria-label="Sign out"
+                                title="Sign out"
                                 className="h-8 w-8 text-slate-400 hover:text-white hover:bg-white/10 rounded-full"
                             >
                                 <LogOut className="h-4 w-4" />
@@ -190,12 +205,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </aside>
 
             {/* Toggle Sidebar Button (Desktop) */}
-            <div className="hidden lg:block fixed bottom-6 left-64 z-50 transition-transform duration-300"
-                style={{ transform: isSidebarOpen ? 'translateX(0)' : 'translateX(-11rem)' }}>
+            <div className="hidden lg:block fixed bottom-24 left-[17.25rem] z-50 transition-transform duration-300"
+                style={{ transform: isSidebarOpen ? 'translateX(0)' : 'translateX(-13rem)' }}>
                 <Button
                     variant="ghost"
                     size="icon"
                     onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+                    aria-label={isSidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+                    title={isSidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
                     className="h-6 w-6 rounded-full bg-slate-900/80 border border-white/10 text-slate-400 hover:text-white shadow-lg backdrop-blur"
                 >
                     <ChevronLeft className={cn("h-3 w-3 transition-transform", !isSidebarOpen && "rotate-180")} />
@@ -203,11 +220,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
 
             {/* Main Content Area */}
-            <main className="flex-1 min-w-0 relative h-screen overflow-y-auto custom-scrollbar bg-dots-pattern">
+            <main id="main-content" className="flex-1 min-w-0 relative h-screen overflow-y-auto custom-scrollbar bg-dots-pattern">
                 {/* Mobile Header */}
                 <div className="lg:hidden h-16 flex items-center justify-between px-4 border-b border-white/5 bg-slate-900/80 backdrop-blur-xl sticky top-0 z-30">
                     <div className="flex items-center gap-3">
-                        <Button variant="ghost" size="icon" onClick={() => setIsSidebarOpen(true)}>
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Open navigation menu"
+                            onClick={() => setIsSidebarOpen(true)}
+                        >
                             <Menu className="h-6 w-6 text-slate-200" />
                         </Button>
                         <span className="font-bold text-white tracking-wide">DocNest</span>

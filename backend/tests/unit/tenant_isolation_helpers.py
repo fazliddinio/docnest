@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
-
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base
 from app.models.document import Document, DocumentChunk
 from app.models.organization import Organization, OrganizationMembership, OrgRole
 from app.models.user import User
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
 
 
 async def make_tenant_test_db() -> async_sessionmaker[AsyncSession]:
@@ -36,24 +35,24 @@ async def seed_two_orgs_with_chunks(
             name="U",
             is_active=True,
             email_verified=True,
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
         )
         org_a = Organization(
             id=uuid4(),
             name="Org A",
             slug="org-a",
             created_by_user_id=user.id,
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
         )
         org_b = Organization(
             id=uuid4(),
             name="Org B",
             slug="org-b",
             created_by_user_id=user.id,
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
         )
         db.add_all([user, org_a, org_b])
         await db.flush()
@@ -63,9 +62,9 @@ async def seed_two_orgs_with_chunks(
                 org_id=org_a.id,
                 user_id=user.id,
                 role=OrgRole.OWNER,
-                invitation_accepted_at=datetime.now(timezone.utc),
-                created_at=datetime.now(timezone.utc),
-                updated_at=datetime.now(timezone.utc),
+                invitation_accepted_at=datetime.now(UTC),
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
             )
         )
 
@@ -79,8 +78,8 @@ async def seed_two_orgs_with_chunks(
             storage_bucket="bucket",
             mime_type="application/pdf",
             size_bytes=1,
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
         )
         doc_b = Document(
             id=uuid4(),
@@ -92,8 +91,8 @@ async def seed_two_orgs_with_chunks(
             storage_bucket="bucket",
             mime_type="application/pdf",
             size_bytes=1,
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
         )
         db.add_all([doc_a, doc_b])
         await db.flush()
@@ -106,8 +105,8 @@ async def seed_two_orgs_with_chunks(
             text="Org A secret content",
             text_tokens=4,
             embedding_model="test-model",
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
         )
         chunk_b = DocumentChunk(
             id=uuid4(),
@@ -117,8 +116,8 @@ async def seed_two_orgs_with_chunks(
             text="Org B secret content",
             text_tokens=4,
             embedding_model="test-model",
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
         )
         db.add_all([chunk_a, chunk_b])
         await db.commit()

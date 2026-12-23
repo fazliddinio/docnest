@@ -84,6 +84,23 @@ export interface Document {
     updated_at: string;
 }
 
+export interface ContentPreview {
+    first_page_text: string | null;
+    page_count: number;
+}
+
+export interface ProcessingEvent {
+    status: string;
+    timestamp: string;
+    chunk_count?: number | null;
+}
+
+export interface DocumentDetail extends Document {
+    metadata?: Record<string, unknown>;
+    processing_timeline?: ProcessingEvent[];
+    content_preview?: ContentPreview | null;
+}
+
 export interface DocumentListItem {
     id: string;
     filename: string;

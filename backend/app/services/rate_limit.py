@@ -1,35 +1,32 @@
-"""Rate limiting service using Redis token bucket."""
+"""Rate limiting service: sliding-window log in a Redis sorted set."""
 
 import time
+import uuid
 from dataclasses import dataclass
 
-import redis.asyncio as redis
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
 
-from app.core.config import settings
+from app.core.degradation import warn_degraded
+from app.core.redis import get_redis_client
 
 
 @dataclass
 class RateLimitResult:
     """Result of a rate limit check."""
-    
+
     allowed: bool
     remaining: int
     reset_at: float
+    limit: int = 0
 
 
 class RateLimiter:
-    """Redis-based token bucket rate limiter."""
-    
-    def __init__(self):
-        """Initialize the rate limiter."""
-        self._redis: redis.Redis | None = None
-    
-    async def _get_redis(self) -> redis.Redis:
-        """Get or create Redis connection."""
-        if self._redis is None:
-            self._redis = redis.from_url(settings.redis_url)
-        return self._redis
-    
+    """Redis-backed sliding-window rate limiter."""
+
+    async def _get_redis(self) -> Redis:
+        return get_redis_client()
+
     async def check(
         self,
         key: str,
@@ -37,52 +34,48 @@ class RateLimiter:
         window_seconds: int,
     ) -> RateLimitResult:
         """Check if request is allowed under rate limit.
-        
+
         Uses sliding window log algorithm.
-        
+
         Args:
             key: Unique identifier (e.g., user_id, ip).
             max_requests: Maximum requests per window.
             window_seconds: Window size in seconds.
-            
+
         Returns:
             RateLimitResult with allowed status and remaining.
         """
         client = await self._get_redis()
         now = time.time()
         window_start = now - window_seconds
-        
+
         pipe = client.pipeline()
-        
+
         # Remove old entries
         pipe.zremrangebyscore(key, 0, window_start)
-        
+
         # Count current entries
         pipe.zcard(key)
-        
+
         # Add current request
-        pipe.zadd(key, {str(now): now})
-        
+        pipe.zadd(key, {f"{now}:{uuid.uuid4().hex}": now})
+
         # Set expiry
         pipe.expire(key, window_seconds)
-        
+
         results = await pipe.execute()
         current_count = results[1]
-        
+
         allowed = current_count < max_requests
         remaining = max(0, max_requests - current_count - 1) if allowed else 0
         reset_at = now + window_seconds
-        
+
         return RateLimitResult(
             allowed=allowed,
             remaining=remaining,
             reset_at=reset_at,
+            limit=max_requests,
         )
-    
-    async def close(self) -> None:
-        """Close Redis connection."""
-        if self._redis:
-            await self._redis.close()
 
 
 # Singleton instance
@@ -124,29 +117,39 @@ async def check_rate_limit(
     tier: str = "free",
 ) -> RateLimitResult:
     """Check rate limit for a request.
-    
+
     Args:
         key: Unique identifier (user_id, ip, org_id).
         endpoint_type: Type of endpoint (api_global, search, rag, upload).
         tier: User's subscription tier.
-        
+
     Returns:
         RateLimitResult.
-        
+
     Raises:
         HTTPException: If rate limit exceeded.
     """
     from fastapi import HTTPException, status
-    
+
     limits = RATE_LIMITS.get(tier, RATE_LIMITS["free"])
     max_requests, window_seconds = limits.get(endpoint_type, (100, 60))
-    
-    result = await rate_limiter.check(
-        key=f"rate:{endpoint_type}:{key}",
-        max_requests=max_requests,
-        window_seconds=window_seconds,
-    )
-    
+
+    try:
+        result = await rate_limiter.check(
+            key=f"rate:{endpoint_type}:{key}",
+            max_requests=max_requests,
+            window_seconds=window_seconds,
+        )
+    except (RedisError, OSError) as exc:
+        # Fail open: losing Redis should not take the API down with it
+        warn_degraded("rate_limiter", "redis_unavailable", error_type=type(exc).__name__)
+        return RateLimitResult(
+            allowed=True,
+            remaining=max_requests,
+            reset_at=time.time() + window_seconds,
+            limit=max_requests,
+        )
+
     if not result.allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -156,6 +159,5 @@ async def check_rate_limit(
                 "retry_after": int(result.reset_at - time.time()),
             },
         )
-    
-    return result
 
+    return result

@@ -1,0 +1,24 @@
+VENDOR SERVICES AGREEMENT
+
+Between DocNest Inc. ("Buyer") and SupplyCo Logistics ("Vendor")
+Effective: June 15, 2024
+
+1. SCOPE
+Vendor shall provide warehouse fulfillment services for DocNest hardware
+shipments in the North America region.
+
+2. PAYMENT TERMS
+Buyer shall pay undisputed invoices within forty-five (45) days of receipt.
+Early payment discounts of 2% apply if paid within ten (10) days.
+
+3. SERVICE LEVELS
+Vendor guarantees 99.5% on-time shipment rate measured monthly.
+Credits of 5% of monthly fees apply if SLA is missed.
+
+4. TERM
+Initial term of twenty-four (24) months with automatic renewal unless
+either party provides ninety (90) days written notice.
+
+5. INSURANCE
+Vendor shall maintain general liability insurance of at least $2,000,000
+per occurrence.

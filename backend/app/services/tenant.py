@@ -12,9 +12,7 @@ def assert_storage_key_belongs_to_org(storage_key: str, org_id: UUID) -> None:
     """Ensure an object key is prefixed with the tenant org ID."""
     expected_prefix = f"{org_id}/"
     if not storage_key.startswith(expected_prefix):
-        raise PermissionError(
-            f"Storage key is not scoped to organization {org_id}"
-        )
+        raise PermissionError(f"Storage key is not scoped to organization {org_id}")
 
 
 async def filter_doc_ids_for_org(

@@ -6,7 +6,7 @@ generic `log()` method is the building block — add new
 rather than carrying speculative helpers.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -55,7 +55,7 @@ class AuditService:
             changes=changes or {},
             ip_address=ip_address,
             user_agent=user_agent,
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
         db.add(audit_log)
         await db.flush()
@@ -82,6 +82,31 @@ class AuditService:
             changes={"filename": filename},
             ip_address=ip_address,
             user_agent=user_agent,
+        )
+
+    async def log_security_event(
+        self,
+        db: AsyncSession,
+        *,
+        event: str,
+        org_id: UUID | None = None,
+        user_id: UUID | None = None,
+        details: dict | None = None,
+    ) -> AuditLog:
+        """Audit security-relevant events (injection blocks, tool calls, etc.)."""
+        action_map = {
+            "output_blocked": AuditAction.SECURITY_OUTPUT_BLOCKED,
+            "injection_detected": AuditAction.SECURITY_INJECTION_DETECTED,
+            "tool_call_blocked": AuditAction.SECURITY_TOOL_CALL_BLOCKED,
+        }
+        action = action_map.get(event, AuditAction.SECURITY_INJECTION_DETECTED)
+        return await self.log(
+            db=db,
+            action=action,
+            resource_type="security",
+            org_id=org_id,
+            user_id=user_id,
+            changes={"event": event, **(details or {})},
         )
 
 

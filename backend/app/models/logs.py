@@ -4,14 +4,14 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, Text, Uuid, JSON
+from sqlalchemy import JSON, DateTime, Enum, ForeignKey, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
-from app.models.base import TimestampMixin, UUIDPrimaryKeyMixin
+from app.models.base import UUIDPrimaryKeyMixin
 
 
-class SearchMode(str, enum.Enum):
+class SearchMode(enum.StrEnum):
     """Search mode types."""
 
     SEMANTIC = "semantic"
@@ -144,7 +144,7 @@ class RAGLog(Base, UUIDPrimaryKeyMixin):
         return f"<RAGLog org={self.org_id}>"
 
 
-class AuditAction(str, enum.Enum):
+class AuditAction(enum.StrEnum):
     """Audit log action types."""
 
     USER_CREATED = "user.created"

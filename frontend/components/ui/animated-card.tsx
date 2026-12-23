@@ -28,7 +28,7 @@ export function AnimatedCard({ title, description, children, className, index = 
                         {description && <CardDescription className="text-slate-400">{description}</CardDescription>}
                     </CardHeader>
                 )}
-                <CardContent>
+                <CardContent className={title || description ? undefined : 'pt-6'}>
                     {children}
                 </CardContent>
             </Card>
