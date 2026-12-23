@@ -11,10 +11,11 @@ This module provides shared fixtures for all tests following best practices:
 import os
 import tempfile
 
-# Settings are read when the app is imported. Real environment variables beat .env, so
-# these values also stop a developer's own .env (and API keys) from leaking into tests.
+# Settings are read when the app is imported. An empty ENV_FILE keeps a developer's own .env out.
 os.environ.update(
     {
+        "ENV_FILE": "",
+        "DEBUG": "false",
         "ENVIRONMENT": "development",
         "DATABASE_URL": "sqlite+aiosqlite:///:memory:",
         "REDIS_URL": "redis://localhost:6379/0",
